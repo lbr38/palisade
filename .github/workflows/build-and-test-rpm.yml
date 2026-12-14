@@ -1,0 +1,310 @@
+name: Build and test rpm package for palisade
+
+on:
+  push:
+    branches: [ devel ]
+
+jobs:
+  build-rpm:
+    name: Build rpm package
+    runs-on: ubuntu-latest
+    container:
+      image: centos:8
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install CentOS8 archive repositories
+        run: |
+          rm /etc/yum.repos.d/* -f
+
+          echo "[os]
+          name=os repo
+          baseurl=https://vault.centos.org/8-stream/BaseOS/x86_64/os/
+          enabled=1
+          gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+          gpgcheck=1" > /etc/yum.repos.d/os.repo
+
+          echo "[appstream]
+          name=updates repo
+          baseurl=https://vault.centos.org/8-stream/AppStream/x86_64/os/
+          enabled=1
+          gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+          gpgcheck=1" > /etc/yum.repos.d/appstream.repo
+
+          echo "[extras]
+          name=extras repo
+          baseurl=https://vault.centos.org/8-stream/extras/x86_64/extras-common/
+          enabled=1
+          gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+          gpgcheck=1" > /etc/yum.repos.d/extras.repo
+
+          dnf clean all
+
+      - name: Install dependencies packages
+        run: dnf install rpmdevtools rpmlint -y
+
+      - name: Create build environment
+        run: |
+          mkdir -p $HOME/rpmbuild/BUILD
+          mkdir -p $HOME/rpmbuild/BUILDROOT
+          mkdir -p $HOME/rpmbuild/RPMS
+          mkdir -p $HOME/rpmbuild/SOURCES
+          mkdir -p $HOME/rpmbuild/SPECS
+          mkdir -p /opt/palisade/src/
+          mkdir -p /opt/palisade/www/
+          mkdir -p /opt/palisade/bin/
+          mkdir -p /opt/palisade/templates/
+          mkdir -p /opt/palisade/sources/
+          mkdir -p /opt/palisade/rules/
+
+      - name: Copy files to include in the build
+        run: |
+          cp -r ${GITHUB_WORKSPACE}/src/* /opt/palisade/src/
+          cp -r ${GITHUB_WORKSPACE}/www/* /opt/palisade/www/
+          cp -r ${GITHUB_WORKSPACE}/bin/* /opt/palisade/bin/
+          cp -r ${GITHUB_WORKSPACE}/templates/* /opt/palisade/templates/
+          cp ${GITHUB_WORKSPACE}/palisade.py /opt/palisade/palisade.py
+          cp ${GITHUB_WORKSPACE}/version /opt/palisade/version
+
+      - name: Copy spec file
+        run: |
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/rpm/spec $HOME/rpmbuild/SPECS/palisade.spec
+          sed -i "s/__VERSION__/${{ env.VERSION }}/g" $HOME/rpmbuild/SPECS/palisade.spec
+
+      - name: Build package
+        run: |
+          cd $HOME/rpmbuild/SPECS
+          rpmbuild --target noarch -bb palisade.spec
+          mv $HOME/rpmbuild/RPMS/noarch/palisade-${{ env.VERSION }}-stable.noarch.rpm /tmp/palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          path: /tmp/palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          retention-days: 1
+
+
+  # Upload rpm package to test repositories
+  upload:
+    name: Upload rpm package to test repositories
+    needs:
+      - build-rpm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      # Download builded rpm package artifact
+      - name: Download rpm artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          path: ~/assets
+
+      # Upload package to test repositories
+      - name: Upload packages to test repositories
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1594/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1593/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1595/packages
+
+      # Rebuild repositories metadata
+      - name: Rebuild repositories
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1594/rebuild
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1593/rebuild
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1595/rebuild
+
+  # Try to install package on CentOS8
+  install-centos8:
+    name: Install on CentOS8
+    needs:
+      build-rpm
+    runs-on: ubuntu-latest
+    container:
+      image: centos:8
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install CentOS8 archive repositories
+        run: |
+          cat > /etc/yum.repos.d/CentOS-Linux-AppStream.repo << EOF
+          [appstream]
+          name=CentOS Linux \$releasever - AppStream
+          baseurl=http://vault.centos.org/\$contentdir/\$releasever/AppStream/\$basearch/os/
+          gpgcheck=1
+          enabled=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial
+          EOF
+
+          cat > /etc/yum.repos.d/CentOS-Linux-BaseOS.repo << EOF
+          [baseos]
+          name=CentOS Linux \$releasever - BaseOS
+          baseurl=http://vault.centos.org/\$contentdir/\$releasever/BaseOS/\$basearch/os/
+          gpgcheck=1
+          enabled=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial
+          EOF
+
+          cat > /etc/yum.repos.d/CentOS-Linux-Extras.repo << EOF
+          [extras]
+          name=CentOS Linux \$releasever - Extras
+          baseurl=http://vault.centos.org/\$contentdir/\$releasever/extras/\$basearch/os/
+          gpgcheck=1
+          enabled=1
+          gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial
+          EOF
+
+          dnf install epel-release -y
+
+          dnf clean all
+
+      - name: Update system
+        run: dnf update -y --exclude=centos-release
+
+      # Download builded rpm package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install package
+        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Rocky Linux 9
+  install-rockylinux9:
+    name: Install on Rocky Linux 9
+    needs:
+      build-rpm
+    runs-on: ubuntu-latest
+    container:
+      image: rockylinux/rockylinux:9
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install EPEL repositories
+        run: dnf install epel-release -y
+
+      - name: Update system
+        run: dnf update -y
+
+      # Download builded rpm package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install package
+        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Alma Linux 9
+  install-almalinux9:
+    name: Install on Alma Linux 9
+    needs:
+      build-rpm
+    runs-on: ubuntu-latest
+    container:
+      image: almalinux:9
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install EPEL repositories
+        run: dnf install epel-release -y
+
+      - name: Update system
+        run: dnf update -y
+
+      # Download builded rpm package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install package
+        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Alma Linux 10
+  install-almalinux10:
+    name: Install on Alma Linux 10
+    needs:
+      build-rpm
+    runs-on: ubuntu-latest
+    container:
+      image: almalinux:10
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install EPEL repositories
+        run: dnf install epel-release -y
+
+      - name: Update system
+        run: dnf update -y
+
+      # Download builded rpm package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install package
+        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh

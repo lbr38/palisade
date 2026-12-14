@@ -1,0 +1,318 @@
+name: Build and test deb package for palisade
+
+on:
+  push:
+    branches: [ devel ]
+
+jobs:
+  build-deb:
+    name: Build deb package
+    runs-on: ubuntu-latest
+    container:
+      image: debian:latest
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      - name: Install dependencies packages
+        run: apt-get update && apt-get install build-essential binutils lintian debhelper dh-make devscripts -y 
+
+      - name: Create build environment
+        run: |
+          mkdir -p /tmp/palisade-build/DEBIAN
+          mkdir -p /tmp/palisade-build/opt/palisade
+          mkdir -p /tmp/palisade-build/opt/palisade/src/
+          mkdir -p /tmp/palisade-build/opt/palisade/www/
+          mkdir -p /tmp/palisade-build/opt/palisade/bin/
+          mkdir -p /tmp/palisade-build/opt/palisade/templates/
+          mkdir -p /tmp/palisade-build/opt/palisade/sources/
+          mkdir -p /tmp/palisade-build/opt/palisade/rules/
+
+      - name: Copy files to include in the build
+        run: |
+          cp -r ${GITHUB_WORKSPACE}/src/* /tmp/palisade-build/opt/palisade/src/
+          cp -r ${GITHUB_WORKSPACE}/www/* /tmp/palisade-build/opt/palisade/www/
+          cp -r ${GITHUB_WORKSPACE}/bin/* /tmp/palisade-build/opt/palisade/bin/
+          cp -r ${GITHUB_WORKSPACE}/templates/* /tmp/palisade-build/opt/palisade/templates/
+          cp ${GITHUB_WORKSPACE}/palisade.py /tmp/palisade-build/opt/palisade/palisade.py
+          cp ${GITHUB_WORKSPACE}/version /tmp/palisade-build/opt/palisade/version
+
+      - name: Copy control file
+        run: |
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/control /tmp/palisade-build/DEBIAN/control
+          sed -i "s/__VERSION__/${{ env.VERSION }}/g" /tmp/palisade-build/DEBIAN/control
+
+      - name: Copy preinst and postinst script
+        run: |
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/preinst /tmp/palisade-build/DEBIAN/preinst
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/postinst /tmp/palisade-build/DEBIAN/postinst
+          chmod 755 /tmp/palisade-build/DEBIAN/preinst /tmp/palisade-build/DEBIAN/postinst
+
+      - name: Build package
+        run: |
+          cd /tmp
+          dpkg-deb --build palisade-build
+          mv /tmp/palisade-build.deb /tmp/palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+          path: /tmp/palisade-test-build_${{ env.VERSION }}_all.deb
+          retention-days: 1
+
+
+  # Upload deb package to test repositories
+  upload:
+    name: Upload deb package to test repositories
+    needs:
+      - build-deb
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      # Download builded deb package artifact
+      - name: Download deb artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+          path: ~/assets
+
+      # Upload package to test repositories
+      - name: Upload packages to test repositories
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build_${{ env.VERSION }}_all.deb" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1596/packages
+
+      # Rebuild repositories metadata
+      - name: Rebuild repositories
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1596/rebuild
+
+
+  # Try to install package on Debian 11
+  install-debian-11:
+    name: Install (Debian 11)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: debian:11
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Debian 11 is no longer supported (LTS ended), its packages are only available on archive.debian.org
+      - name: Use Debian 11 archive repositories
+        run: |
+          cat > /etc/apt/sources.list << EOF
+          deb http://archive.debian.org/debian bullseye main
+          deb http://archive.debian.org/debian bullseye-updates main
+          deb http://archive.debian.org/debian-security bullseye-security main
+          EOF
+          rm -f /etc/apt/sources.list.d/*
+          echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Debian 12
+  install-debian-12:
+    name: Install (Debian 12)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: debian:12
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+ 
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Debian 13
+  install-debian-13:
+    name: Install (Debian 13)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: debian:13
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+ 
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Ubuntu 22.04
+  install-ubuntu-2204:
+    name: Install (Ubuntu 22.04)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+ 
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Ubuntu 24.04
+  install-ubuntu-2404:
+    name: Install (Ubuntu 24.04)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+ 
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+
+  # Try to install package on Ubuntu 26.04
+  install-ubuntu-2604:
+    name: Install (Ubuntu 26.04)
+    needs:
+      build-deb
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:26.04
+      options: --user root --cap-add=NET_ADMIN
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get palisade version
+        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+ 
+      # Download builded deb package artifact
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-test-build_${{ env.VERSION }}_all.deb
+
+      - name: Install package
+        run: |
+          apt-get update -y
+          apt-get install -y ./palisade-test-build_${{ env.VERSION }}_all.deb
+
+      # Tests some params
+      - name: "Run test: print help"
+        run: python3 /opt/palisade/palisade.py --help
+
+      - name: "Run test: apply, persist, print and restore rules"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh

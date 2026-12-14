@@ -1,0 +1,34 @@
+<?php
+use Controllers\Utils\Generate\Html\Color;
+
+$nftablesPortController = new \Controllers\Nftables\Port();
+$datasets = [];
+$labels = [];
+$options = [];
+
+// An IP address is required
+if (empty($_GET['ip'])) {
+    throw new Exception('IP parameter is required');
+}
+
+// Validate the IP address format
+if (!filter_var($_GET['ip'], FILTER_VALIDATE_IP)) {
+    throw new Exception('Invalid IP address format');
+}
+
+// Get the sanitized IP address
+$ip = $_GET['ip'];
+
+// Get the top 10 destination port that have been blocked
+$topBlockedPorts = $nftablesPortController->getTopTenDestinationPorts('', $ip);
+
+// Prepare chart data
+foreach ($topBlockedPorts as $port) {
+    $labels[] = $port['Dest_port'];
+    $datasets[0]['data'][] = $port['Count'];
+    $datasets[0]['colors'][] = Color::random();
+}
+$options['innerRadius'] = '0%';
+$options['outerRadius'] = '80%';
+
+unset($nftablesPortController, $topBlockedPorts, $port);
