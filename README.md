@@ -359,7 +359,7 @@ Edit the `/opt/palisade/config.yml` file and change the `log_dropped_traffic` va
 
 Only the inbound and outbound packets dropped by the default input/output policies are logged. Forwarded packets dropped by the default forward policy are not logged (use `log: true` on a forward rule to log a specific traffic).
 
-Raw logs are stored in `/var/log/nftables.log` and also in a dedicated database under `/var/lib/palisade/palisade.db` (database is used by the web interface).
+Raw logs are stored in `/var/log/nftables.log`. If the `palisade-web` package is installed, they are also stored in a dedicated database under `/var/lib/palisade/palisade.db` (database is used by the web interface).
 
 `log_retention_days` defines how many days the logs are kept in the database (default is 30 days).
 
@@ -389,7 +389,15 @@ restart_services:
 Web interface
 =============
 
-A web interface is available to easily visualize the dropped traffic.
+A web interface is available to easily visualize the dropped traffic. It is distributed as a dedicated package, with its own version:
+
+```shell
+# Debian based OS
+apt install palisade-web
+
+# RHEL based OS
+dnf install palisade-web
+```
 
 <div align="center">
     <img src="https://github.com/user-attachments/assets/b42d27e9-4d83-4245-b771-33aa1a094b6e">

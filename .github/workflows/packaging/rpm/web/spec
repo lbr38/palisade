@@ -1,0 +1,62 @@
+Name:           palisade-web
+Version:        __VERSION__
+Release:        stable
+Summary:        Palisade web interface, to easily visualize the traffic dropped by the firewall.
+
+BuildArch:      noarch
+License:        GPL-3.0
+URL:            https://github.com/lbr38/palisade
+
+# Minimum version of palisade required by the web interface
+Requires: palisade >= 1.0.0
+Requires: python3
+Requires: python3-yaml
+Requires: python3-dateutil
+
+%description
+Palisade web interface, to easily visualize the traffic dropped by the firewall.
+
+%prep
+
+%install
+# Copy local files to the rpm build directory
+install -m 0755 -d $RPM_BUILD_ROOT/opt/palisade/
+cp -r /tmp/palisade-web-build/opt/palisade/www $RPM_BUILD_ROOT/opt/palisade/
+
+%post
+# The web interface files must be readable by the web server
+chown -R root:root /opt/palisade/www
+find /opt/palisade/www -type d -exec chmod 755 {} \;
+find /opt/palisade/www -type f -exec chmod 644 {} \;
+chmod 755 /opt/palisade/www/bin/rsyslog-to-database.py
+
+# Deploy rsyslog configuration to store the dropped packets in the database
+# (it must be loaded before /etc/rsyslog.d/20-palisade.conf from the palisade package, which stops the processing of these messages)
+# /var/lib/palisade is not created here: when rsyslog creates it, SELinux gives it a type that rsyslog can write (syslogd_var_lib_t)
+if [ -d /etc/rsyslog.d ]; then
+    \cp /opt/palisade/www/templates/nftables-rsyslog /etc/rsyslog.d/10-palisade-web.conf
+    chmod 644 /etc/rsyslog.d/10-palisade-web.conf
+
+    # Restart rsyslog if it is running
+    if systemctl is-active --quiet rsyslog; then
+        systemctl restart rsyslog --quiet
+    fi
+fi
+
+%postun
+# Remove the rsyslog configuration when the package is removed (not upgraded), otherwise rsyslog would try to run the removed script
+if [ "$1" -eq 0 ] && [ -f /etc/rsyslog.d/10-palisade-web.conf ]; then
+    rm -f /etc/rsyslog.d/10-palisade-web.conf
+
+    # Restart rsyslog if it is running
+    if systemctl is-active --quiet rsyslog; then
+        systemctl restart rsyslog --quiet
+    fi
+fi
+
+exit 0
+
+%files
+/opt/palisade/www/
+
+%changelog

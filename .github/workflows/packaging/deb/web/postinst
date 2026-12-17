@@ -1,0 +1,31 @@
+#!/bin/bash
+# The web interface files must be readable by the web server
+chown -R root:root /opt/palisade/www
+find /opt/palisade/www -type d -exec chmod 755 {} \;
+find /opt/palisade/www -type f -exec chmod 644 {} \;
+chmod 755 /opt/palisade/www/bin/rsyslog-to-database.py
+
+# Database directory, written by the script run by rsyslog: on Ubuntu, rsyslog runs as the 'syslog' user
+mkdir -p /var/lib/palisade
+if getent passwd syslog > /dev/null; then
+    chown -R syslog: /var/lib/palisade
+fi
+
+# On Ubuntu 24.04 and newer, rsyslog is confined by AppArmor: allow it to run the script
+# (rsyslog reloads its AppArmor profile, including this file, when it starts)
+if [ -d /etc/apparmor.d/rsyslog.d ]; then
+    \cp /opt/palisade/www/templates/rsyslog-apparmor /etc/apparmor.d/rsyslog.d/palisade-web.apparmor
+    chmod 644 /etc/apparmor.d/rsyslog.d/palisade-web.apparmor
+fi
+
+# Deploy rsyslog configuration to store the dropped packets in the database
+# (it must be loaded before /etc/rsyslog.d/20-palisade.conf from the palisade package, which stops the processing of these messages)
+if [ -d /etc/rsyslog.d ]; then
+    \cp /opt/palisade/www/templates/nftables-rsyslog /etc/rsyslog.d/10-palisade-web.conf
+    chmod 644 /etc/rsyslog.d/10-palisade-web.conf
+
+    # Restart rsyslog if it is running
+    if systemctl is-active --quiet rsyslog; then
+        systemctl restart rsyslog --quiet
+    fi
+fi

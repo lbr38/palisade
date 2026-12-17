@@ -15,8 +15,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install CentOS8 archive repositories
         run: |
@@ -56,43 +58,47 @@ jobs:
           mkdir -p $HOME/rpmbuild/SOURCES
           mkdir -p $HOME/rpmbuild/SPECS
           mkdir -p /opt/palisade/src/
-          mkdir -p /opt/palisade/www/
-          mkdir -p /opt/palisade/bin/
           mkdir -p /opt/palisade/templates/
           mkdir -p /opt/palisade/sources/
           mkdir -p /opt/palisade/rules/
+          mkdir -p /tmp/palisade-web-build/opt/palisade/www/
 
       - name: Copy files to include in the build
         run: |
           cp -r ${GITHUB_WORKSPACE}/src/* /opt/palisade/src/
-          cp -r ${GITHUB_WORKSPACE}/www/* /opt/palisade/www/
-          cp -r ${GITHUB_WORKSPACE}/bin/* /opt/palisade/bin/
           cp -r ${GITHUB_WORKSPACE}/templates/* /opt/palisade/templates/
           cp ${GITHUB_WORKSPACE}/palisade.py /opt/palisade/palisade.py
           cp ${GITHUB_WORKSPACE}/version /opt/palisade/version
+          cp -r ${GITHUB_WORKSPACE}/www/* /tmp/palisade-web-build/opt/palisade/www/
 
-      - name: Copy spec file
+      - name: Copy spec files
         run: |
           cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/rpm/spec $HOME/rpmbuild/SPECS/palisade.spec
           sed -i "s/__VERSION__/${{ env.VERSION }}/g" $HOME/rpmbuild/SPECS/palisade.spec
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/rpm/web/spec $HOME/rpmbuild/SPECS/palisade-web.spec
+          sed -i "s/__VERSION__/${{ env.WEB_VERSION }}/g" $HOME/rpmbuild/SPECS/palisade-web.spec
 
-      - name: Build package
+      - name: Build packages
         run: |
           cd $HOME/rpmbuild/SPECS
           rpmbuild --target noarch -bb palisade.spec
+          rpmbuild --target noarch -bb palisade-web.spec
           mv $HOME/rpmbuild/RPMS/noarch/palisade-${{ env.VERSION }}-stable.noarch.rpm /tmp/palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          mv $HOME/rpmbuild/RPMS/noarch/palisade-web-${{ env.WEB_VERSION }}-stable.noarch.rpm /tmp/palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
-          path: /tmp/palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
+          path: |
+            /tmp/palisade-test-build-${{ env.VERSION }}.noarch.rpm
+            /tmp/palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
           retention-days: 1
 
 
-  # Upload rpm package to test repositories
+  # Upload rpm packages to test repositories
   upload:
-    name: Upload rpm package to test repositories
+    name: Upload rpm packages to test repositories
     needs:
       - build-rpm
     runs-on: ubuntu-latest
@@ -100,22 +106,26 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
-      # Download builded rpm package artifact
+      # Download builded rpm packages artifact
       - name: Download rpm artifact
         uses: actions/download-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
           path: ~/assets
 
-      # Upload package to test repositories
+      # Upload packages to test repositories
       - name: Upload packages to test repositories
         run: |
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1594/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1593/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-test-build-${{ env.VERSION }}.noarch.rpm" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1595/packages
+          for PACKAGE in palisade-test-build-${{ env.VERSION }}.noarch.rpm palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm; do
+            curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/$PACKAGE" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1594/packages
+            curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/$PACKAGE" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1593/packages
+            curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/$PACKAGE" -F "overwrite=true" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1595/packages
+          done
 
       # Rebuild repositories metadata
       - name: Rebuild repositories
@@ -137,8 +147,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install CentOS8 archive repositories
         run: |
@@ -180,10 +192,16 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
 
       - name: Install package
-        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+        run: |
+          # rsyslog is installed first, so that the packages deploy their rsyslog configuration (util-linux provides logger, used by the tests)
+          dnf install -y rsyslog util-linux
+          dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install web interface package
+        run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
       # Tests some params
       - name: "Run test: print help"
@@ -191,6 +209,9 @@ jobs:
 
       - name: "Run test: apply, persist, print and restore rules"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+      - name: "Run test: web interface"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
 
 
   # Try to install package on Rocky Linux 9
@@ -206,8 +227,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install EPEL repositories
         run: dnf install epel-release -y
@@ -219,10 +242,16 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
 
       - name: Install package
-        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+        run: |
+          # rsyslog is installed first, so that the packages deploy their rsyslog configuration (util-linux provides logger, used by the tests)
+          dnf install -y rsyslog util-linux
+          dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install web interface package
+        run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
       # Tests some params
       - name: "Run test: print help"
@@ -230,6 +259,9 @@ jobs:
 
       - name: "Run test: apply, persist, print and restore rules"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+      - name: "Run test: web interface"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
 
 
   # Try to install package on Alma Linux 9
@@ -245,8 +277,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install EPEL repositories
         run: dnf install epel-release -y
@@ -258,10 +292,16 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
 
       - name: Install package
-        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+        run: |
+          # rsyslog is installed first, so that the packages deploy their rsyslog configuration (util-linux provides logger, used by the tests)
+          dnf install -y rsyslog util-linux
+          dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install web interface package
+        run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
       # Tests some params
       - name: "Run test: print help"
@@ -269,6 +309,9 @@ jobs:
 
       - name: "Run test: apply, persist, print and restore rules"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+      - name: "Run test: web interface"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
 
 
   # Try to install package on Alma Linux 10
@@ -284,8 +327,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install EPEL repositories
         run: dnf install epel-release -y
@@ -297,10 +342,16 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: palisade-test-build-${{ env.VERSION }}.noarch.rpm
+          name: palisade-test-build-rpm
 
       - name: Install package
-        run: dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+        run: |
+          # rsyslog is installed first, so that the packages deploy their rsyslog configuration (util-linux provides logger, used by the tests)
+          dnf install -y rsyslog util-linux
+          dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
+
+      - name: Install web interface package
+        run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
       # Tests some params
       - name: "Run test: print help"
@@ -308,3 +359,6 @@ jobs:
 
       - name: "Run test: apply, persist, print and restore rules"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-tests.sh
+
+      - name: "Run test: web interface"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh

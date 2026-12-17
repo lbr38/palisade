@@ -1,0 +1,19 @@
+#!/bin/bash
+# Remove the rsyslog and AppArmor configurations when the package is removed, otherwise rsyslog would try to run the removed script
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    RESTART_RSYSLOG=false
+
+    for FILE in /etc/rsyslog.d/10-palisade-web.conf /etc/apparmor.d/rsyslog.d/palisade-web.apparmor; do
+        if [ -f "$FILE" ]; then
+            rm -f "$FILE"
+            RESTART_RSYSLOG=true
+        fi
+    done
+
+    # Restart rsyslog if it is running (it also reloads its AppArmor profile)
+    if [ "$RESTART_RSYSLOG" = true ] && systemctl is-active --quiet rsyslog; then
+        systemctl restart rsyslog --quiet
+    fi
+fi
+
+exit 0

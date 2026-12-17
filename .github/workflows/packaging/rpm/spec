@@ -12,7 +12,6 @@ Requires: python3
 Requires: python3-colorama
 Requires: python3-yaml
 Requires: python3-tabulate
-Requires: python3-dateutil
 Requires: python3-nftables
 
 %description
@@ -26,17 +25,14 @@ install -m 0750 -d $RPM_BUILD_ROOT/opt/
 cp -r /opt/palisade $RPM_BUILD_ROOT/opt/
 
 %post
-# Set permissions except on the www directory which should be world-readable
+# Set permissions, except on the www directory (palisade-web package) which must stay world-readable
 chown -R root:root /opt/palisade
 find /opt/palisade -type d -not -path "/opt/palisade/www*" -exec chmod 750 {} \;
 find /opt/palisade -type f -not -path "/opt/palisade/www*" -exec chmod 640 {} \;
-find /opt/palisade/www -type d -exec chmod 755 {} \;
-find /opt/palisade/www -type f -exec chmod 644 {} \;
 chmod 751 /opt/palisade
 chmod 750 /opt/palisade/palisade.py
 chmod 644 /opt/palisade/config.yml
 chmod 644 /opt/palisade/version
-chmod 751 /opt/palisade/bin/rsyslog-to-database.py
 
 # If /etc/sysconfig/nftables.conf, replace it with a symlink to /etc/nftables.conf
 if [ -f "/etc/sysconfig/nftables.conf" ];then
@@ -50,9 +46,10 @@ if [ ! -L "/usr/local/bin/palisade" ]; then
 fi
 
 # Deploy rsyslog configuration for palisade
+# (it must be loaded before the default rules of the distribution, e.g. /etc/rsyslog.d/50-default.conf on Ubuntu, otherwise the messages are logged twice)
 if [ -d /etc/rsyslog.d ]; then
-    \cp /opt/palisade/templates/nftables-rsyslog /etc/rsyslog.d/nftables.conf
-    chmod 644 /etc/rsyslog.d/nftables.conf
+    \cp /opt/palisade/templates/nftables-rsyslog /etc/rsyslog.d/20-palisade.conf
+    chmod 644 /etc/rsyslog.d/20-palisade.conf
 
     # Restart rsyslog if it is running
     if systemctl is-active --quiet rsyslog; then

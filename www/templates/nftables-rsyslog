@@ -1,0 +1,21 @@
+# Storing nftables dropped packets in the database used by the web interface
+# This file must be loaded before /etc/rsyslog.d/20-palisade.conf (palisade package), which stops the processing of these messages
+
+# Make sure to have a timestamp in the log messages
+template(name="CustomLogFormat" type="string"
+         string="%timestamp:::date-rfc3339% %msg%\n")
+
+module(load="omprog")
+
+# If the message contains [nftables-drop]
+if $msg contains '[nftables-drop]' then {
+    # Send log to the database through a python script
+    action(type="omprog"
+           name="nftables-dropped-log-to-database"
+           binary="/opt/palisade/www/bin/rsyslog-to-database.py"
+           queue.type="LinkedList"
+           queue.workerThreads="1"
+           action.resumeInterval="5"
+           killUnresponsive="on"
+           template="CustomLogFormat")
+}
