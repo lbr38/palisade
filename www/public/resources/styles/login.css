@@ -1,0 +1,28 @@
+#login-container > div {
+    display: flex;
+    flex-direction: column;
+    row-gap: 10px;
+    justify-content: center;
+    align-items: center;
+    width: 90vw;
+    height: 90vh;
+    margin: auto;
+    overflow: auto;
+}
+
+#login-logo {
+    width: 80px;
+    height: 80px;
+    margin-bottom: 30px;
+}
+
+#login-form {
+    width: 250px;
+}
+
+#login-error {
+    width: 90vw;
+    max-width: 90vw;
+    text-align: center;
+    overflow: auto;
+}

@@ -1,0 +1,71 @@
+# Nginx vhost of the Palisade web interface, deployed by the palisade-web package:
+# - Debian based OS: /etc/nginx/sites-available/palisade-web.conf, enabled by the /etc/nginx/sites-enabled/palisade-web.conf link
+# - RHEL based OS: /etc/nginx/conf.d/palisade-web.conf
+# This file is deployed only if it does not exist: it can be customized (port, server name, SSL...), it is not overwritten on upgrade
+# To disable the vhost, remove the link in /etc/nginx/sites-enabled/ (Debian) or rename this file to palisade-web.conf.disabled (RHEL)
+#
+# Only allow trusted IP addresses to reach this port in the palisade rules: as long as the default password of the web interface
+# is not changed, anyone reaching it can log in
+
+upstream palisade-web-php-handler {
+    # PHP-FPM pool of the web interface (palisade-web.conf in the PHP-FPM pools directory)
+    server unix:__PHP_SOCKET__;
+}
+
+# Disable useless logging
+map $request_uri $palisade_web_loggable {
+    /ajax/controller.php 0;
+    default 1;
+}
+
+server {
+    listen 8080;
+    listen [::]:8080;
+    server_name _;
+
+    # To use SSL, replace the listen directives above with the ones below and set the certificate/key files
+    # listen 8080 ssl;
+    # listen [::]:8080 ssl;
+    # ssl_certificate <PATH_TO_CERTIFICATE>;
+    # ssl_certificate_key <PATH_TO_PRIVATE_KEY>;
+    # add_header Strict-Transport-Security "max-age=15768000; includeSubDomains; preload;" always;
+
+    # Path to log files
+    access_log /var/log/nginx/palisade-web_access.log combined if=$palisade_web_loggable;
+    error_log /var/log/nginx/palisade-web_error.log;
+
+    # Security headers
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Download-Options "noopen" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Permitted-Cross-Domain-Policies "none" always;
+    add_header X-Robots-Tag "none" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+
+    # Remove X-Powered-By, which is an information leak
+    fastcgi_hide_header X-Powered-By;
+
+    # Path to root directory
+    root /opt/palisade/www/public;
+
+    location / {
+        rewrite ^ /index.php;
+    }
+
+    location ~ \.php$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $request_filename;
+        fastcgi_pass palisade-web-php-handler;
+        fastcgi_intercept_errors on;
+        fastcgi_request_buffering off;
+        fastcgi_read_timeout 120;
+    }
+
+    # Static files
+    location ~ \.(svg|png|html|ttf|ico|jpg|jpeg|gif|css|js)$ {
+        expires 7d;
+        add_header Cache-Control "public, max-age=3600 immutable";
+        access_log off;
+    }
+}

@@ -1,0 +1,19 @@
+; PHP-FPM pool of the Palisade web interface, overwritten on each upgrade of the palisade-web package
+; Deployed as /etc/php/8.5/fpm/pool.d/palisade-web.conf (Debian based OS) or /etc/php-fpm.d/palisade-web.conf (RHEL based OS)
+
+[palisade-web]
+user = __WEB_USER__
+; Group which can write in the database directory /var/lib/palisade (set by the package):
+; the database is written by rsyslog and in SQLite WAL mode, the readers must be able to create and write the -wal and -shm files
+group = __DB_GROUP__
+
+; Socket used by the nginx vhost (palisade-web.conf)
+listen = __PHP_SOCKET__
+listen.owner = __WEB_USER__
+listen.group = __WEB_USER__
+listen.mode = 0660
+
+pm = ondemand
+pm.max_children = 10
+pm.process_idle_timeout = 60s
+pm.max_requests = 500

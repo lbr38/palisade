@@ -196,6 +196,14 @@ def clean():
     con = sqlite3.connect(DB_FILE)
     cursor = con.cursor()
 
+    #
+    # Nothing to clean if the table has not been created yet (the database is created empty by the package installation)
+    # The cleanup file is not written, so that the cleanup runs once the table exists
+    #
+    if cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'nftables_drop'").fetchone() is None:
+        con.close()
+        return
+
     # Calculate date x days ago
     date = (datetime.now() - timedelta(days=retention_days)).strftime('%Y-%m-%d')
 
@@ -241,6 +249,14 @@ try:
             #
             if not Path(DATA_DIR).exists():
                 Path(DATA_DIR).mkdir(parents=True, exist_ok=True, mode=0o755)
+
+            #
+            # Create database file if it does not exist, writable by the group of DATA_DIR which is shared with the web interface
+            # (SQLite creates it with 0644 permissions, and gives the database permissions to the -wal and -shm files, which the web interface must write)
+            #
+            if not Path(DB_FILE).exists():
+                Path(DB_FILE).touch()
+                Path(DB_FILE).chmod(0o664)
 
             #
             # Add message to batch

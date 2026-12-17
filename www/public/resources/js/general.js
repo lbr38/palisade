@@ -1,66 +1,33 @@
 /**
- *  Event: get panel
+ *  Event: redirect to the login page when an ajax request is refused because the session has expired
+ */
+$(document).ajaxError(function (event, jqXHR) {
+    if (jqXHR.status === 401) {
+        window.location.href = '/login';
+    }
+});
+
+/**
+ *  Event: open a slide panel
  */
 $(document).on('click','.get-panel-btn',function () {
     mypanel.get($(this).attr('panel'));
 });
 
 /**
- *  Slide panel closing
+ *  Event: close a slide panel
  */
 $(document).on('click','.slide-panel-close-btn',function () {
     mypanel.close($(this).attr('slide-panel'));
 });
 
 /**
- *  Event: show general log details
- */
-$(document).on('click','.general-log-show-info-btn',function () {
-    var id = $(this).attr('log-id');
-
-    $('pre.general-log-details[log-id="' + id + '"]').toggle();
-});
-
-/**
- *  Event: mark general log as read
- */
-$(document).on('click','.general-log-acquit-btn',function () {
-    var id = $(this).attr('log-id');
-
-    ajaxRequest(
-        // Controller:
-        'general',
-        // Action:
-        'acquitLog',
-        // Data:
-        {
-            id: id
-        },
-        // Print success alert:
-        false,
-        // Print error alert:
-        true,
-        // Reload containers:
-        ['header/general-log-messages']
-    );
-});
-
-/**
- *  Event: close request log details
- */
-$(document).on('click','.modal-window-close-btn',function () {
-    $('.modal-window-container[modal="' + $(this).attr('modal') + '"]').remove();
-});
-
-/**
- *  Event: hide slided window and modal window on escape button press
+ *  Event: hide slide panels and alerts on escape button press (tooltips are hidden by the Tooltip class)
  */
 $(document).keyup(function (e) {
     if (e.key === "Escape") {
         mypanel.close();
         myalert.close();
-        myconfirmbox.close();
-        $(".modal-window-container").remove();
     }
 });
 
@@ -124,9 +91,10 @@ $(document).on('click','.reloadable-table-page-btn',function () {
     var page = $(this).attr('page');
 
     /**
-     *  Calculate offset (page * 10 - 10)
+     *  Calculate offset from the number of items per page (10 by default)
      */
-    offset = parseInt(page) * 10 - 10;
+    var perPage = parseInt($(this).parents('.reloadable-table').attr('per-page')) || 10;
+    offset = parseInt(page) * perPage - perPage;
 
     /**
      *  If offset is negative, set it to 0

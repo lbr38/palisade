@@ -5,8 +5,65 @@ on:
 name: Create palisade release
 
 jobs:
+  # palisade and palisade-web have their own version, and each version is released only once:
+  # palisade versions are tagged <version>, palisade-web versions are tagged web-<version>
+  versions:
+    name: Get versions to release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versions.outputs.version }}
+      web_version: ${{ steps.versions.outputs.web_version }}
+      release: ${{ steps.versions.outputs.release }}
+      release_web: ${{ steps.versions.outputs.release_web }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get versions and check if they are already released
+        id: versions
+        run: |
+          # Return 0 if the tag exists, 1 if it does not, and fail on any other error
+          tag_exists() {
+              local rc=0
+              git ls-remote --exit-code --tags origin "refs/tags/$1" > /dev/null || rc=$?
+
+              if [ "$rc" -eq 0 ]; then
+                  return 0
+              fi
+
+              if [ "$rc" -eq 2 ]; then
+                  return 1
+              fi
+
+              echo "Could not check if tag $1 exists" >&2
+              exit 1
+          }
+
+          VERSION=$(cat ${GITHUB_WORKSPACE}/version)
+          WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)
+
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "web_version=$WEB_VERSION" >> $GITHUB_OUTPUT
+
+          if tag_exists "$VERSION"; then
+              echo "palisade $VERSION is already released"
+              echo "release=false" >> $GITHUB_OUTPUT
+          else
+              echo "release=true" >> $GITHUB_OUTPUT
+          fi
+
+          if tag_exists "web-$WEB_VERSION"; then
+              echo "palisade-web $WEB_VERSION is already released"
+              echo "release_web=false" >> $GITHUB_OUTPUT
+          else
+              echo "release_web=true" >> $GITHUB_OUTPUT
+          fi
+
   build-deb:
-    name: Build deb package
+    name: Build deb packages
+    needs:
+      - versions
+    if: needs.versions.outputs.release == 'true' || needs.versions.outputs.release_web == 'true'
     runs-on: ubuntu-latest
     container:
       image: debian:latest
@@ -15,8 +72,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install dependencies packages
         run: apt-get update && apt-get install build-essential binutils lintian debhelper dh-make devscripts -y 
@@ -26,47 +85,63 @@ jobs:
           mkdir -p /tmp/palisade-build/DEBIAN
           mkdir -p /tmp/palisade-build/opt/palisade
           mkdir -p /tmp/palisade-build/opt/palisade/src/
-          mkdir -p /tmp/palisade-build/opt/palisade/www/
-          mkdir -p /tmp/palisade-build/opt/palisade/bin/
           mkdir -p /tmp/palisade-build/opt/palisade/templates/
           mkdir -p /tmp/palisade-build/opt/palisade/sources/
           mkdir -p /tmp/palisade-build/opt/palisade/rules/
+          mkdir -p /tmp/palisade-web-build/DEBIAN
+          mkdir -p /tmp/palisade-web-build/opt/palisade/www/
 
       - name: Copy files to include in the build
         run: |
           cp -r ${GITHUB_WORKSPACE}/src/* /tmp/palisade-build/opt/palisade/src/
-          cp -r ${GITHUB_WORKSPACE}/www/* /tmp/palisade-build/opt/palisade/www/
-          cp -r ${GITHUB_WORKSPACE}/bin/* /tmp/palisade-build/opt/palisade/bin/
           cp -r ${GITHUB_WORKSPACE}/templates/* /tmp/palisade-build/opt/palisade/templates/
           cp ${GITHUB_WORKSPACE}/palisade.py /tmp/palisade-build/opt/palisade/palisade.py
           cp ${GITHUB_WORKSPACE}/version /tmp/palisade-build/opt/palisade/version
+          cp -r ${GITHUB_WORKSPACE}/www/* /tmp/palisade-web-build/opt/palisade/www/
 
-      - name: Copy control file
+      - name: Copy control files
         run: |
           cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/control /tmp/palisade-build/DEBIAN/control
           sed -i "s/__VERSION__/${{ env.VERSION }}/g" /tmp/palisade-build/DEBIAN/control
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/web/control /tmp/palisade-web-build/DEBIAN/control
+          sed -i "s/__VERSION__/${{ env.WEB_VERSION }}/g" /tmp/palisade-web-build/DEBIAN/control
 
-      - name: Copy preinst and postinst script
+      - name: Copy maintainer scripts
         run: |
           cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/preinst /tmp/palisade-build/DEBIAN/preinst
           cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/postinst /tmp/palisade-build/DEBIAN/postinst
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/web/postinst /tmp/palisade-web-build/DEBIAN/postinst
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/deb/web/postrm /tmp/palisade-web-build/DEBIAN/postrm
           chmod 755 /tmp/palisade-build/DEBIAN/preinst /tmp/palisade-build/DEBIAN/postinst
+          chmod 755 /tmp/palisade-web-build/DEBIAN/postinst /tmp/palisade-web-build/DEBIAN/postrm
 
-      - name: Build package
+      - name: Build packages
         run: |
           cd /tmp
           dpkg-deb --build palisade-build
+          dpkg-deb --build palisade-web-build
           mv /tmp/palisade-build.deb /tmp/palisade_${{ env.VERSION }}_all.deb
+          mv /tmp/palisade-web-build.deb /tmp/palisade-web_${{ env.WEB_VERSION }}_all.deb
 
-      - name: Upload artifact
+      - name: Upload palisade artifact
         uses: actions/upload-artifact@v4
         with:
           name: palisade_${{ env.VERSION }}_all.deb
           path: /tmp/palisade_${{ env.VERSION }}_all.deb
           retention-days: 3
 
+      - name: Upload palisade-web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: palisade-web_${{ env.WEB_VERSION }}_all.deb
+          path: /tmp/palisade-web_${{ env.WEB_VERSION }}_all.deb
+          retention-days: 3
+
   build-rpm:
-    name: Build rpm package
+    name: Build rpm packages
+    needs:
+      - versions
+    if: needs.versions.outputs.release == 'true' || needs.versions.outputs.release_web == 'true'
     runs-on: ubuntu-latest
     container:
       image: centos:8
@@ -75,8 +150,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      - name: Get palisade and palisade-web versions
+        run: |
+          echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+          echo "WEB_VERSION=$(cat ${GITHUB_WORKSPACE}/www/version)" >> $GITHUB_ENV
 
       - name: Install CentOS8 archive repositories
         run: |
@@ -116,68 +193,129 @@ jobs:
           mkdir -p $HOME/rpmbuild/SOURCES
           mkdir -p $HOME/rpmbuild/SPECS
           mkdir -p /opt/palisade/src/
-          mkdir -p /opt/palisade/www/
-          mkdir -p /opt/palisade/bin/
           mkdir -p /opt/palisade/templates/
           mkdir -p /opt/palisade/sources/
           mkdir -p /opt/palisade/rules/
+          mkdir -p /tmp/palisade-web-build/opt/palisade/www/
 
       - name: Copy files to include in the build
         run: |
           cp -r ${GITHUB_WORKSPACE}/src/* /opt/palisade/src/
-          cp -r ${GITHUB_WORKSPACE}/www/* /opt/palisade/www/
-          cp -r ${GITHUB_WORKSPACE}/bin/* /opt/palisade/bin/
           cp -r ${GITHUB_WORKSPACE}/templates/* /opt/palisade/templates/
           cp ${GITHUB_WORKSPACE}/palisade.py /opt/palisade/palisade.py
           cp ${GITHUB_WORKSPACE}/version /opt/palisade/version
+          cp -r ${GITHUB_WORKSPACE}/www/* /tmp/palisade-web-build/opt/palisade/www/
 
-      - name: Copy spec file
+      - name: Copy spec files
         run: |
           cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/rpm/spec $HOME/rpmbuild/SPECS/palisade.spec
           sed -i "s/__VERSION__/${{ env.VERSION }}/g" $HOME/rpmbuild/SPECS/palisade.spec
+          cp ${GITHUB_WORKSPACE}/.github/workflows/packaging/rpm/web/spec $HOME/rpmbuild/SPECS/palisade-web.spec
+          sed -i "s/__VERSION__/${{ env.WEB_VERSION }}/g" $HOME/rpmbuild/SPECS/palisade-web.spec
 
-      - name: Build package
+      - name: Build packages
         run: |
           cd $HOME/rpmbuild/SPECS
           rpmbuild --target noarch -bb --quiet palisade.spec
+          rpmbuild --target noarch -bb --quiet palisade-web.spec
           mv $HOME/rpmbuild/RPMS/noarch/palisade-${{ env.VERSION }}-stable.noarch.rpm /tmp/palisade-${{ env.VERSION }}.noarch.rpm
+          mv $HOME/rpmbuild/RPMS/noarch/palisade-web-${{ env.WEB_VERSION }}-stable.noarch.rpm /tmp/palisade-web-${{ env.WEB_VERSION }}.noarch.rpm
 
-      - name: Upload artifact
+      - name: Upload palisade artifact
         uses: actions/upload-artifact@v4
         with:
           name: palisade-${{ env.VERSION }}.noarch.rpm
           path: /tmp/palisade-${{ env.VERSION }}.noarch.rpm
           retention-days: 3
 
+      - name: Upload palisade-web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: palisade-web-${{ env.WEB_VERSION }}.noarch.rpm
+          path: /tmp/palisade-web-${{ env.WEB_VERSION }}.noarch.rpm
+          retention-days: 3
+
   release:
-    name: Create Release
+    name: Create releases
     needs:
+      - versions
       - build-deb
       - build-rpm
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.versions.outputs.version }}
+      WEB_VERSION: ${{ needs.versions.outputs.web_version }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      # palisade-web is released first, so that palisade is marked as the latest release when both are released
 
-      - name: Get palisade version
-        run: echo "VERSION=$(cat ${GITHUB_WORKSPACE}/version)" >> $GITHUB_ENV
+      # Download builded palisade-web packages artifacts
+      - name: Download palisade-web deb artifact
+        if: needs.versions.outputs.release_web == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-web_${{ env.WEB_VERSION }}_all.deb
+          path: ~/assets/palisade-web
 
-      # Download builded deb package artifact
-      - name: Download deb artifact
+      - name: Download palisade-web rpm artifact
+        if: needs.versions.outputs.release_web == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: palisade-web-${{ env.WEB_VERSION }}.noarch.rpm
+          path: ~/assets/palisade-web
+
+      # Create a new palisade-web release
+      - name: Create palisade-web release
+        if: needs.versions.outputs.release_web == 'true'
+        id: create_release_web
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: web-${{ env.WEB_VERSION }}
+          release_name: palisade-web ${{ env.WEB_VERSION }}
+          body: |
+            **Changes**
+              - Web interface is now distributed as a dedicated package (palisade-web)
+          draft: false
+          prerelease: false
+
+      # Upload palisade-web packages to release
+      - name: Upload palisade-web packages to release
+        if: needs.versions.outputs.release_web == 'true'
+        uses: dwenegar/upload-release-assets@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          release_id: ${{ steps.create_release_web.outputs.id }}
+          assets_path: ~/assets/palisade-web
+
+      # Upload palisade-web packages to repositories
+      - name: Upload palisade-web packages to repositories
+        if: needs.versions.outputs.release_web == 'true'
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-web/palisade-web_${{ env.WEB_VERSION }}_all.deb" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-web/palisade-web-${{ env.WEB_VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1590/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-web/palisade-web-${{ env.WEB_VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-web/palisade-web-${{ env.WEB_VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/packages
+
+      # Download builded palisade packages artifacts
+      - name: Download palisade deb artifact
+        if: needs.versions.outputs.release == 'true'
         uses: actions/download-artifact@v4
         with:
           name: palisade_${{ env.VERSION }}_all.deb
-          path: ~/assets
-      
-      # Download builded rpm package artifact
-      - name: Download rpm artifact
+          path: ~/assets/palisade
+
+      - name: Download palisade rpm artifact
+        if: needs.versions.outputs.release == 'true'
         uses: actions/download-artifact@v4
         with:
           name: palisade-${{ env.VERSION }}.noarch.rpm
-          path: ~/assets
+          path: ~/assets/palisade
 
-      # Create a new release
-      - name: Create Release
+      # Create a new palisade release
+      - name: Create palisade release
+        if: needs.versions.outputs.release == 'true'
         id: create_release
         uses: actions/create-release@v1
         env:
@@ -193,28 +331,27 @@ jobs:
           draft: false
           prerelease: false
 
-      # Upload packages to release
-      - name: Upload packages
-        id: upload-release-assets
+      # Upload palisade packages to release
+      - name: Upload palisade packages to release
+        if: needs.versions.outputs.release == 'true'
         uses: dwenegar/upload-release-assets@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           release_id: ${{ steps.create_release.outputs.id }}
-          assets_path: ~/assets
+          assets_path: ~/assets/palisade
 
-      # Upload package to repository
-      - name: Upload packages to repositories
-        run: | 
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade_${{ env.VERSION }}_all.deb" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1590/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/packages
+      # Upload palisade packages to repositories
+      - name: Upload palisade packages to repositories
+        if: needs.versions.outputs.release == 'true'
+        run: |
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade_${{ env.VERSION }}_all.deb" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/packages
+          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/packages
 
       # Rebuild repositories metadata
       - name: Rebuild repositories
         run: |
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/rebuild
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1590/rebuild
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/rebuild
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/rebuild

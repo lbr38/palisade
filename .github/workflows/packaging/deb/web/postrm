@@ -1,0 +1,41 @@
+#!/bin/bash
+# Remove the rsyslog and AppArmor configurations when the package is removed, otherwise rsyslog would try to run the removed script
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    RESTART_RSYSLOG=false
+
+    for FILE in /etc/rsyslog.d/10-palisade-web.conf /etc/apparmor.d/rsyslog.d/palisade-web.apparmor; do
+        if [ -f "$FILE" ]; then
+            rm -f "$FILE"
+            RESTART_RSYSLOG=true
+        fi
+    done
+
+    # Restart rsyslog if it is running (it also reloads its AppArmor profile)
+    if [ "$RESTART_RSYSLOG" = true ] && systemctl is-active --quiet rsyslog; then
+        systemctl restart rsyslog --quiet
+    fi
+
+    # Remove the nginx vhost and the PHP-FPM pool of the web interface
+    RELOAD_NGINX=false
+
+    for FILE in /etc/nginx/sites-enabled/palisade-web.conf /etc/nginx/sites-available/palisade-web.conf; do
+        if [ -e "$FILE" ] || [ -L "$FILE" ]; then
+            rm -f "$FILE"
+            RELOAD_NGINX=true
+        fi
+    done
+
+    if [ "$RELOAD_NGINX" = true ] && systemctl is-active --quiet nginx 2> /dev/null; then
+        systemctl reload nginx --quiet
+    fi
+
+    if [ -f /etc/php/8.5/fpm/pool.d/palisade-web.conf ]; then
+        rm -f /etc/php/8.5/fpm/pool.d/palisade-web.conf
+
+        if systemctl is-active --quiet php8.5-fpm 2> /dev/null; then
+            systemctl reload php8.5-fpm --quiet
+        fi
+    fi
+fi
+
+exit 0

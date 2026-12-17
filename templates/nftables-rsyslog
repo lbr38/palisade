@@ -1,9 +1,7 @@
-# Make sure to have a timestamp in the log messages
-template(name="CustomLogFormat" type="string"
-         string="%timestamp:::date-rfc3339% %msg%\n")
-
 # Logging nftables dropped packets to a file
-module(load="omprog")
+# (the palisade-web package stores them in its database through /etc/rsyslog.d/10-palisade-web.conf, loaded before this file)
+# This file is deployed as /etc/rsyslog.d/20-palisade.conf, to be loaded before the default rules of the distribution
+# (e.g. /etc/rsyslog.d/50-default.conf on Ubuntu), so that the messages are not logged twice
 
 # If the message contains [nftables-drop] with 'IN=docker0', ignore it
 # if $msg contains '[nftables-drop] IPv4 inbound denied: IN=docker0' then {
@@ -12,17 +10,7 @@ module(load="omprog")
 
 # If the message contains [nftables-drop]
 if $msg contains '[nftables-drop]' then {
-    # Send log to admin API through a python script
-    action(type="omprog"
-           name="nftables-dropped-log-to-database"
-           binary="/opt/palisade/bin/rsyslog-to-database.py"
-           queue.type="LinkedList"
-           queue.workerThreads="1"
-           action.resumeInterval="5"
-           killUnresponsive="on"
-           template="CustomLogFormat")
-
-    # Also log message to a file
+    # Log message to a file
     action (type="omfile" File="/var/log/nftables.log")
 
     stop

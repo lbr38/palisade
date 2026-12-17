@@ -30,7 +30,7 @@ Available parameters:
 Install
 =======
 
-<img src="https://github.com/user-attachments/assets/6bf74c2c-c8bc-4ffd-9fa4-ba1d89de0b27" width="18" /> **Debian 11/12, Ubuntu 22.04 and newer**
+<img src="https://github.com/user-attachments/assets/6bf74c2c-c8bc-4ffd-9fa4-ba1d89de0b27" width="18" /> **Debian 12/13, Ubuntu 22.04 and newer**
 
 ```shell
 curl -sS https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub | gpg --dearmor > /etc/apt/trusted.gpg.d/packages.repomanager.net.gpg
@@ -45,23 +45,6 @@ EOF
 ```shell
 apt update
 apt install palisade
-```
-
-<img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 8 based OS (RedHat, CentOS, Alma...)**
-
-```shell
-cat << EOF > /etc/yum.repos.d/palisade.repo
-[palisade]
-name=palisade repo on packages.repomanager.net
-baseurl=https://packages.repomanager.net/repo/rpm/palisade/8/prod
-enabled=1
-gpgkey=https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub
-gpgcheck=1
-EOF
-```
-
-```shell
-dnf install palisade
 ```
 
 <img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 9 based OS (RedHat, CentOS, Alma...)**
@@ -359,7 +342,7 @@ Edit the `/opt/palisade/config.yml` file and change the `log_dropped_traffic` va
 
 Only the inbound and outbound packets dropped by the default input/output policies are logged. Forwarded packets dropped by the default forward policy are not logged (use `log: true` on a forward rule to log a specific traffic).
 
-Raw logs are stored in `/var/log/nftables.log` and also in a dedicated database under `/var/lib/palisade/palisade.db` (database is used by the web interface).
+Raw logs are stored in `/var/log/nftables.log`. If the `palisade-web` package is installed, they are also stored in a dedicated database under `/var/lib/palisade/palisade.db` (database is used by the web interface).
 
 `log_retention_days` defines how many days the logs are kept in the database (default is 30 days).
 
@@ -389,7 +372,45 @@ restart_services:
 Web interface
 =============
 
-A web interface is available to easily visualize the dropped traffic.
+A web interface is available to easily visualize the dropped traffic. It is distributed as a dedicated package, with its own version.
+
+The package installs nginx and PHP 8.5, and deploys a nginx vhost and a PHP-FPM pool: the web interface is then available on `http://<SERVER-IP>:8080`.
+
+PHP 8.5 is not available in the distribution repositories (except on Ubuntu 26.04 and newer): add the following repository first.
+
+```shell
+# Debian
+apt install ca-certificates curl
+curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
+dpkg -i /tmp/debsuryorg-archive-keyring.deb
+cat << EOF > /etc/apt/sources.list.d/php.sources
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: $(. /etc/os-release && echo $VERSION_CODENAME)
+Components: main
+Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+EOF
+apt update
+
+# Ubuntu 22.04 and 24.04
+apt install software-properties-common
+LC_ALL=C.UTF-8 add-apt-repository ppa:ondrej/php
+
+# RHEL based OS (9 and 10, EPEL repository must be installed)
+dnf install https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
+dnf module reset php
+dnf module enable php:remi-8.5
+```
+
+Then install the package:
+
+```shell
+# Debian based OS
+apt install palisade-web
+
+# RHEL based OS
+dnf install palisade-web
+```
 
 <div align="center">
     <img src="https://github.com/user-attachments/assets/b42d27e9-4d83-4245-b771-33aa1a094b6e">
@@ -405,95 +426,25 @@ A web interface is available to easily visualize the dropped traffic.
 **Requirements to use the web interface**:
 
 - Set the `log_dropped_traffic` options to `True` in the configuration file to enable logging of dropped packets.
-- You will need a web server with PHP 8.2 or newer and PHP SQLite, Yaml extensions installed (`php8.x-sqlite3`, `php8.x-yaml` on Debian based OS).
-- The web server must serve the files from `/opt/palisade/www/public`.
+- Only allow trusted IP addresses to reach port 8080 in your palisade rules: as long as the default password is not changed, anyone reaching it can log in.
 - SSL certificate is recommended unless you are using it only on a local network.
+- The location of the IP addresses is requested by the server (PHP) to `http://ip-api.com` and cached for 7 days in `/var/lib/palisade/ip-location.db`: the server must be allowed to reach it on port 80. A `location /api/ip` reverse proxy to ip-api.com is no longer needed in the nginx vhost and can be removed (nginx fails to start if ip-api.com cannot be resolved when it starts).
 
-Here is an example of a Nginx vhost configuration for the web interface:
+**Authentication**:
 
-```nginx
+- Default account: `admin` / `palisade`. Change its password after the first login, from the userspace panel (user icon at the top right of the interface), which also contains the logout button.
+- A session expires after 1 hour of inactivity at most. Changing the password logs out the other sessions of the account.
+- Login protection: when 10 failed login attempts have been made for the same username from the same IP address within the last 15 minutes, further logins with this username are refused from this IP address. Behind a reverse proxy, the IP address taken into account is the one of the reverse proxy.
+- Users are stored in `/var/lib/palisade/users.db`, which is not readable by the other users of the system. To reset the default account (e.g. forgotten password), delete this file: it is created again with the default account.
 
-upstream php-handler {
-    # PHP-FPM 8.2 socket for palisade
-    server unix:/run/php/palisade-php8.2-fpm.sock;
-}
+**Files deployed by the package**:
 
-# Disable useless logging
-map $request_uri $loggable {
-    /ajax/controller.php 0;
-    default 1;
-}
+| | Debian based OS | RHEL based OS |
+|---|---|---|
+| nginx vhost | `/etc/nginx/sites-available/palisade-web.conf` | `/etc/nginx/conf.d/palisade-web.conf` |
+| PHP-FPM pool | `/etc/php/8.5/fpm/pool.d/palisade-web.conf` | `/etc/php-fpm.d/palisade-web.conf` |
 
-server {
-    listen <SERVER-IP>:80;
-    server_name <FQDN>;
-
-    access_log /var/log/nginx/<FQDN>_access.log combined if=$loggable;
-    error_log /var/log/nginx/<FQDN>_error.log;
-
-    return 301 https://$server_name$request_uri;
-}
- 
-server {
-    set $ROOT_DIR '/opt/palisade/www/public';
-
-    listen <SERVER-IP>:443 ssl;
-    server_name <FQDN>;
-
-    # Path to SSL certificate/key files
-    ssl_certificate <PATH_TO_CERTIFICATE>;
-    ssl_certificate_key <PATH_TO_PRIVATE_KEY>;
-
-    # Path to log files
-    access_log /var/log/nginx/<FQDN>_ssl_access.log combined if=$loggable;
-    error_log /var/log/nginx/<FQDN>_ssl_error.log;
- 
-    # Security headers
-    add_header Strict-Transport-Security "max-age=15768000; includeSubDomains; preload;" always;
-    add_header Referrer-Policy "no-referrer" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-Download-Options "noopen" always;
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header X-Permitted-Cross-Domain-Policies "none" always;
-    add_header X-Robots-Tag "none" always;
-    add_header X-XSS-Protection "1; mode=block" always;
-
-    # Remove X-Powered-By, which is an information leak
-    fastcgi_hide_header X-Powered-By;
-
-    # Path to root directory
-    root $ROOT_DIR;
- 
-    location / {
-        rewrite ^ /index.php;
-    }
-
-    # Reverse proxy for http://ip-api.com
-    # Useful to serve http over https
-    location /api/ip {
-        proxy_pass http://ip-api.com/json;
-        proxy_set_header Host ip-api.com;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-
-    location ~ \.php$ {
-        include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $request_filename;
-        fastcgi_param HTTPS on;
-        # Avoid sending the security headers twice
-        fastcgi_param modHeadersAvailable true;
-        fastcgi_pass php-handler;
-        fastcgi_intercept_errors on;
-        fastcgi_request_buffering off;
-        fastcgi_read_timeout 120;
-    }
-
-    # Static files
-    location ~ \.(svg|png|html|ttf|ico|jpg|jpeg|gif|css|js)$ {
-        expires 7d;
-        add_header Cache-Control "public, max-age=3600 immutable";
-        access_log off;
-    }
-}
-```
+- The nginx vhost is never overwritten on upgrade: it can be edited to change the port, set a server name or enable SSL. To disable it, remove the `/etc/nginx/sites-enabled/palisade-web.conf` link (Debian) or rename it to `palisade-web.conf.disabled` (RHEL).
+- The PHP-FPM pool is overwritten on upgrade.
+- Both are deleted when the package is removed.
+- On RHEL based OS, SELinux may prevent nginx and PHP-FPM from reading the database written by rsyslog in `/var/lib/palisade`.

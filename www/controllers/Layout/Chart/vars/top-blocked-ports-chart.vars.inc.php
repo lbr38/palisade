@@ -26,7 +26,7 @@ $topBlockedPorts = $nftablesPortController->getTopTenDestinationPorts('', $ip);
 foreach ($topBlockedPorts as $port) {
     $labels[] = $port['Dest_port'];
     $datasets[0]['data'][] = $port['Count'];
-    $datasets[0]['colors'][] = Color::random();
+    $datasets[0]['colors'][] = Color::random($datasets[0]['colors'] ?? []);
 }
 $options['innerRadius'] = '0%';
 $options['outerRadius'] = '80%';

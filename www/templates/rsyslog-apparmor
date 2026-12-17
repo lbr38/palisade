@@ -1,0 +1,10 @@
+# AppArmor rules allowing rsyslog to run the script which stores the dropped packets in the database (see /etc/rsyslog.d/10-palisade-web.conf)
+# Deployed as /etc/apparmor.d/rsyslog.d/palisade-web.apparmor, which is included in the rsyslogd profile (Ubuntu 24.04 and newer)
+# rsyslog runs with NoNewPrivileges, which prevents a transition to a dedicated profile: the script inherits the rsyslogd profile
+include <abstractions/python>
+
+/opt/palisade/www/bin/ r,
+/opt/palisade/www/bin/rsyslog-to-database.py rix,
+/opt/palisade/config.yml r,
+/var/lib/palisade/ rw,
+/var/lib/palisade/** rwk,

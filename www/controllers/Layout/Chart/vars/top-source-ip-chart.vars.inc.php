@@ -34,7 +34,7 @@ $options['clickCallback'] = [
 foreach ($topBlockedIPs as $ip) {
     $labels[] = $ip['Source_ip'];
     $datasets[0]['data'][] = $ip['Count'];
-    $datasets[0]['colors'][] = Color::random();
+    $datasets[0]['colors'][] = Color::random($datasets[0]['colors'] ?? []);
 }
 
 unset($nftablesIpController, $dateTitle, $topBlockedIPs, $ip);

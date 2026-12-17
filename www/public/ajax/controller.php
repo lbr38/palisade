@@ -5,6 +5,7 @@ define('ROOT', dirname(__DIR__, 2));
 
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
 const HTTP_METHOD_NOT_ALLOWED = 405;
 
 function response($responseCode, $message)
@@ -27,6 +28,23 @@ if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) and strtolower($_SERVER['HTTP_X_REQ
     new \Controllers\Autoloader();
 
     /**
+     *  Ajax requests are only allowed to a logged in user (the web interface redirects to the login page on this error)
+     */
+    if (!\Controllers\Session::load()) {
+        // Redirect the user to the page which sent the request after the login
+        if (!empty($_POST['sourceUrl']) and is_string($_POST['sourceUrl'])) {
+            $sourcePath = parse_url($_POST['sourceUrl'], PHP_URL_PATH);
+            $sourceQuery = parse_url($_POST['sourceUrl'], PHP_URL_QUERY);
+
+            if (is_string($sourcePath)) {
+                \Controllers\User\Login::setOrigin($sourcePath . (is_string($sourceQuery) ? '?' . $sourceQuery : ''));
+            }
+        }
+
+        response(HTTP_UNAUTHORIZED, 'Session expired, please log in again');
+    }
+
+    /**
      *  Get target controller
      */
     $controller = $_POST['controller'];
@@ -34,20 +52,31 @@ if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) and strtolower($_SERVER['HTTP_X_REQ
     /**
      *  Get target action
      */
-    $action = $_POST['action'];
+    $action = $_POST['action'] ?? '';
 
-    if (empty($action)) {
+    if (empty($action) or !is_string($action)) {
         response(HTTP_BAD_REQUEST, 'Unspecified action');
     }
 
     /**
-     *  Check if a controller file exists and include it
+     *  Controller name must only contain lowercase letters, numbers, hyphens and slashes (for subdirectories)
+     *  Prevents path traversal (e.g. '../../') and the inclusion of any file outside the ajax controllers directory
      */
-    if (!file_exists(ROOT . '/controllers/ajax/' . $controller . '.php')) {
+    if (!is_string($controller) or !preg_match('#^[a-z0-9-]+(/[a-z0-9-]+)*$#', $controller)) {
         response(HTTP_BAD_REQUEST, 'Bad controller.');
     }
 
-    include_once(ROOT . '/controllers/ajax/' . $controller . '.php');
+    /**
+     *  Check if a controller file exists and is located inside the ajax controllers directory, then include it
+     */
+    $controllersDir = realpath(ROOT . '/controllers/ajax');
+    $controllerFile = realpath(ROOT . '/controllers/ajax/' . $controller . '.php');
+
+    if ($controllersDir === false or $controllerFile === false or !str_starts_with($controllerFile, $controllersDir . '/')) {
+        response(HTTP_BAD_REQUEST, 'Bad controller.');
+    }
+
+    include_once($controllerFile);
 }
 
 response(HTTP_METHOD_NOT_ALLOWED, 'Method not allowed');

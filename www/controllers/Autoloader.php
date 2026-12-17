@@ -28,12 +28,39 @@ class Autoloader
             define('DB', DATA_DIR . '/palisade.db');
         }
 
+        /**
+         *  Cache of the IP addresses locations retrieved from ip-api.com
+         */
+        if (!defined('IP_LOCATION_DB')) {
+            define('IP_LOCATION_DB', DATA_DIR . '/ip-location.db');
+        }
+
+        /**
+         *  Users of the web interface (password hashes and failed login attempts)
+         */
+        if (!defined('USERS_DB')) {
+            define('USERS_DB', DATA_DIR . '/users.db');
+        }
+
+        /**
+         *  Duration of inactivity (in seconds) after which the user is logged out
+         */
+        if (!defined('SESSION_TIMEOUT')) {
+            define('SESSION_TIMEOUT', 3600);
+        }
+
+        /**
+         *  Version of the web interface (palisade-web package), also used to refresh the browser cache of the CSS/JS files
+         */
         if (!defined('VERSION')) {
-            if (!file_exists(APP_DIR . '/version') or !is_readable(APP_DIR . '/version')) {
-                define('VERSION', 'Unknown');
-            } else {
-                define('VERSION', trim(file_get_contents(APP_DIR . '/version')));
-            }
+            define('VERSION', $this->readVersion(ROOT . '/version'));
+        }
+
+        /**
+         *  Version of palisade (palisade package)
+         */
+        if (!defined('CORE_VERSION')) {
+            define('CORE_VERSION', $this->readVersion(APP_DIR . '/version'));
         }
 
         /**
@@ -93,6 +120,18 @@ class Autoloader
         }
 
         $this->register();
+    }
+
+    /**
+     *  Return the content of a version file, or 'Unknown' if it cannot be read
+     */
+    private function readVersion(string $file) : string
+    {
+        if (!is_readable($file)) {
+            return 'Unknown';
+        }
+
+        return trim(file_get_contents($file));
     }
 
     /**

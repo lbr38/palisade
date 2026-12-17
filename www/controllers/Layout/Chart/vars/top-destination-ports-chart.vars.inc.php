@@ -27,7 +27,7 @@ $options['title']['text'] = 'Top 10 destination ports blocked';
 foreach ($topDestinationPorts as $port) {
     $labels[] = $port['Dest_port'] . ' (' . $port['Protocol'] . ')';
     $datasets[0]['data'][] = $port['Count'];
-    $datasets[0]['colors'][] = Color::random();
+    $datasets[0]['colors'][] = Color::random($datasets[0]['colors'] ?? []);
 }
 
 unset($nftablesPortController, $topDestinationPorts, $port);
