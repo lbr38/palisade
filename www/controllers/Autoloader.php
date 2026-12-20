@@ -29,6 +29,13 @@ class Autoloader
         }
 
         /**
+         *  Cache of the IP addresses locations retrieved from ip-api.com
+         */
+        if (!defined('IP_LOCATION_DB')) {
+            define('IP_LOCATION_DB', DATA_DIR . '/ip-location.db');
+        }
+
+        /**
          *  Version of the web interface (palisade-web package), also used to refresh the browser cache of the CSS/JS files
          */
         if (!defined('VERSION')) {

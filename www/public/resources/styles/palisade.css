@@ -1,12 +1,24 @@
-@font-face{font-family: 'archivo'; src: url('/assets/fonts/Archivo-Variable.ttf') format('truetype');}
-
 #logo {
     width: 50px;
     height: 50px;
 }
 
 article {
+    width: 100%;
+    box-sizing: border-box;
     padding: 20px;
+}
+
+footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    row-gap: 20px;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: auto;
+    padding: 80px 25px 25px 25px;
 }
 
 #main-charts {

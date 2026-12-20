@@ -12,6 +12,26 @@ DB_FILE="/var/lib/palisade/palisade.db"
 TEST_SOCKET="/run/palisade-test.sock"
 TEST_CONF="/etc/rsyslog.d/00-palisade-test.conf"
 RSYSLOG_PID_FILE="/run/palisade-test-rsyslogd.pid"
+PHP_VERSION="8.5"
+NGINX_PID_FILE="/run/nginx.pid"
+WEB_URL="http://127.0.0.1:8080"
+
+# Paths of the PHP-FPM pool and the nginx vhost deployed by the package
+if [ -f /etc/debian_version ]; then
+    PHP_FPM="php-fpm$PHP_VERSION"
+    PHP_POOL="/etc/php/$PHP_VERSION/fpm/pool.d/palisade-web.conf"
+    PHP_SOCKET="/run/php/palisade-web-php$PHP_VERSION-fpm.sock"
+    PHP_FPM_PID_FILE="/run/php/php$PHP_VERSION-fpm.pid"
+    NGINX_VHOST="/etc/nginx/sites-available/palisade-web.conf"
+    NGINX_VHOST_LINK="/etc/nginx/sites-enabled/palisade-web.conf"
+else
+    PHP_FPM="php-fpm"
+    PHP_POOL="/etc/php-fpm.d/palisade-web.conf"
+    PHP_SOCKET="/run/php-fpm/palisade-web.sock"
+    PHP_FPM_PID_FILE="/run/php-fpm/php-fpm.pid"
+    NGINX_VHOST="/etc/nginx/conf.d/palisade-web.conf"
+    NGINX_VHOST_LINK=""
+fi
 
 fail() {
     echo "FAIL: $1" >&2
@@ -22,7 +42,51 @@ cleanup() {
     if [ -f "$RSYSLOG_PID_FILE" ]; then
         kill "$(cat "$RSYSLOG_PID_FILE")" 2> /dev/null || true
     fi
+    if [ -f "$NGINX_PID_FILE" ]; then
+        nginx -s quit 2> /dev/null || true
+    fi
+    if [ -f "$PHP_FPM_PID_FILE" ]; then
+        kill "$(cat "$PHP_FPM_PID_FILE")" 2> /dev/null || true
+    fi
     rm -f "$TEST_CONF"
+}
+
+# Return true if the process of the pid file is running
+is_running() {
+    [ -f "$1" ] && kill -0 "$(cat "$1")" 2> /dev/null
+}
+
+# Print the HTTP status code of the URL on the first line, then the response body
+http_get() {
+    python3 - "$1" <<'PYTHON'
+import sys, urllib.request, urllib.error
+try:
+    response = urllib.request.urlopen(sys.argv[1], timeout=30)
+    code = response.status
+except urllib.error.HTTPError as e:
+    response = e
+    code = e.code
+print(code)
+print(response.read().decode('utf-8', 'replace'))
+PYTHON
+}
+
+# Send an ajax request to the web interface (POST with the X-Requested-With header) and print the HTTP code and the body
+# Usage: http_post_ajax <url> <key=value>...
+http_post_ajax() {
+    python3 - "$@" <<'PYTHON'
+import sys, urllib.request, urllib.error, urllib.parse
+data = urllib.parse.urlencode([arg.split('=', 1) for arg in sys.argv[2:]]).encode()
+request = urllib.request.Request(sys.argv[1], data=data, headers={'X-Requested-With': 'XMLHttpRequest'})
+try:
+    response = urllib.request.urlopen(request, timeout=30)
+    code = response.status
+except urllib.error.HTTPError as e:
+    response = e
+    code = e.code
+print(code)
+print(response.read().decode('utf-8', 'replace'))
+PYTHON
 }
 
 # Number of test messages stored in the database (the database is opened read-only, so that it is never created by this test)
@@ -43,6 +107,21 @@ echo "Check the installed files"
 [ -f /etc/rsyslog.d/10-palisade-web.conf ] || fail "rsyslog configuration of palisade-web is not deployed"
 [ -f /etc/rsyslog.d/20-palisade.conf ] || fail "rsyslog configuration of palisade is not deployed"
 echo "OK: web interface files and rsyslog configurations are installed"
+
+echo "Check the nginx vhost and the PHP-FPM pool"
+PHP_FPM_VERSION="$("$PHP_FPM" -v)" || fail "unable to get the PHP-FPM version"
+grep -q "^PHP $PHP_VERSION\." <<< "$PHP_FPM_VERSION" || fail "PHP-FPM version is not $PHP_VERSION: $(head -n 1 <<< "$PHP_FPM_VERSION")"
+[ -f "$NGINX_VHOST" ] || fail "nginx vhost is not deployed in $NGINX_VHOST"
+if [ -n "$NGINX_VHOST_LINK" ]; then
+    [ -L "$NGINX_VHOST_LINK" ] || fail "nginx vhost is not enabled ($NGINX_VHOST_LINK link is missing)"
+fi
+[ -f "$PHP_POOL" ] || fail "PHP-FPM pool is not deployed in $PHP_POOL"
+grep -q '__[A-Z_]*__' "$NGINX_VHOST" "$PHP_POOL" && fail "some values of the nginx vhost or the PHP-FPM pool are not set"
+nginx -t > /dev/null 2>&1 || { nginx -t || true; fail "nginx configuration is invalid"; }
+"$PHP_FPM" -t > /dev/null 2>&1 || { "$PHP_FPM" -t || true; fail "PHP-FPM configuration is invalid"; }
+[ "$(stat -c %a /var/lib/palisade)" == "2775" ] || fail "/var/lib/palisade permissions are $(stat -c %a /var/lib/palisade), expected 2775"
+[ "$(stat -c %a "$DB_FILE")" == "664" ] || fail "$DB_FILE permissions are $(stat -c %a "$DB_FILE"), expected 664"
+echo "OK: nginx vhost and PHP-FPM pool are deployed (pool group: $(sed -n 's/^group = //p' "$PHP_POOL"))"
 
 echo "Start rsyslog"
 # Dedicated input socket for the test messages (the system socket may be disabled, e.g. when the messages are read from journald)
@@ -83,6 +162,46 @@ for FILE in /var/log/syslog /var/log/messages; do
     fi
 done
 echo "OK: dropped packets are not logged in the default log files"
+
+echo "Start PHP-FPM and nginx"
+# The services are not started by the packages installation in a container, reload them if they are running anyway
+mkdir -p "$(dirname "$PHP_SOCKET")"
+if is_running "$PHP_FPM_PID_FILE"; then
+    kill -USR2 "$(cat "$PHP_FPM_PID_FILE")"
+else
+    "$PHP_FPM" --daemonize
+fi
+if is_running "$NGINX_PID_FILE"; then
+    nginx -s reload
+else
+    nginx
+fi
+
+for _ in $(seq 1 20); do
+    [ -S "$PHP_SOCKET" ] && break
+    sleep 0.5
+done
+[ -S "$PHP_SOCKET" ] || fail "PHP-FPM did not create $PHP_SOCKET"
+echo "OK: PHP-FPM and nginx started"
+
+echo "Query the web interface"
+RESPONSE="$(http_get "$WEB_URL/")" || fail "unable to query $WEB_URL/"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || { head -n 20 <<< "$RESPONSE" || true; tail -n 20 /var/log/nginx/palisade-web_error.log || true; fail "expected HTTP 200 from $WEB_URL/"; }
+grep -q 'Error while trying to open database' <<< "$RESPONSE" && fail "the web interface cannot open the database"
+grep -q '203\.0\.113\.6' <<< "$RESPONSE" || fail "the dropped packets are not displayed by the web interface"
+echo "OK: the web interface displays the dropped packets"
+
+RESPONSE="$(http_get "$WEB_URL/resources/styles/palisade.css")" || fail "unable to query $WEB_URL/resources/styles/palisade.css"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || fail "expected HTTP 200 from $WEB_URL/resources/styles/palisade.css"
+echo "OK: the static files are served"
+
+# The location of the IP addresses is requested by PHP: the IP address is checked before any request to ip-api.com (no network access needed)
+grep -qF 'ip-api.com' "$NGINX_VHOST" && fail "the nginx vhost must not use ip-api.com (nginx fails to start if it cannot be resolved)"
+RESPONSE="$(http_post_ajax "$WEB_URL/ajax/controller.php" controller=general action=locate-ip ip=192.168.1.1)" || fail "unable to query the locate-ip action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "400" ] && grep -q 'Private or reserved IP address' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ip action must reject private IP addresses"; }
+RESPONSE="$(http_post_ajax "$WEB_URL/ajax/controller.php" controller=general action=locate-ip ip=not-an-ip)" || fail "unable to query the locate-ip action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "400" ] && grep -q 'Invalid IP address' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ip action must reject invalid IP addresses"; }
+echo "OK: the locate-ip action checks the IP addresses"
 
 echo
 echo "All tests passed"

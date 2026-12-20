@@ -25,7 +25,7 @@ $topBlockedIpsTcp = $nftablesIpController->getTopTenBlockedIpByPort($port, 'TCP'
 foreach ($topBlockedIpsTcp as $myIp) {
     $labels[] = $myIp['Source_ip'];
     $datasets[0]['data'][] = $myIp['Count'];
-    $datasets[0]['colors'][] = Color::random();
+    $datasets[0]['colors'][] = Color::random($datasets[0]['colors'] ?? []);
 }
 
 unset($nftablesIpController, $topBlockedIpsTcp, $myIp);

@@ -200,6 +200,13 @@ jobs:
           dnf install -y rsyslog util-linux
           dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
 
+      # PHP 8.5 is not available in the distribution repositories: use the php:remi-8.5 module of the Remi repository (requires EPEL)
+      - name: Add PHP 8.5 repository
+        run: |
+          dnf install -y https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
+          dnf module reset php -y
+          dnf module enable php:remi-8.5 -y
+
       - name: Install web interface package
         run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
@@ -212,6 +219,9 @@ jobs:
 
       - name: "Run test: web interface"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
+
+      - name: "Run test: web interface removal"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-uninstall-tests.sh
 
 
   # Try to install package on Rocky Linux 9
@@ -250,6 +260,13 @@ jobs:
           dnf install -y rsyslog util-linux
           dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
 
+      # PHP 8.5 is not available in the distribution repositories: use the php:remi-8.5 module of the Remi repository (requires EPEL)
+      - name: Add PHP 8.5 repository
+        run: |
+          dnf install -y https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
+          dnf module reset php -y
+          dnf module enable php:remi-8.5 -y
+
       - name: Install web interface package
         run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
@@ -262,6 +279,9 @@ jobs:
 
       - name: "Run test: web interface"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
+
+      - name: "Run test: web interface removal"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-uninstall-tests.sh
 
 
   # Try to install package on Alma Linux 9
@@ -300,6 +320,13 @@ jobs:
           dnf install -y rsyslog util-linux
           dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
 
+      # PHP 8.5 is not available in the distribution repositories: use the php:remi-8.5 module of the Remi repository (requires EPEL)
+      - name: Add PHP 8.5 repository
+        run: |
+          dnf install -y https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
+          dnf module reset php -y
+          dnf module enable php:remi-8.5 -y
+
       - name: Install web interface package
         run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
@@ -312,6 +339,9 @@ jobs:
 
       - name: "Run test: web interface"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
+
+      - name: "Run test: web interface removal"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-uninstall-tests.sh
 
 
   # Try to install package on Alma Linux 10
@@ -350,6 +380,13 @@ jobs:
           dnf install -y rsyslog util-linux
           dnf --nogpgcheck localinstall -y ./palisade-test-build-${{ env.VERSION }}.noarch.rpm
 
+      # PHP 8.5 is not available in the distribution repositories: use the php:remi-8.5 module of the Remi repository (requires EPEL)
+      - name: Add PHP 8.5 repository
+        run: |
+          dnf install -y https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
+          dnf module reset php -y
+          dnf module enable php:remi-8.5 -y
+
       - name: Install web interface package
         run: dnf --nogpgcheck localinstall -y ./palisade-web-test-build-${{ env.WEB_VERSION }}.noarch.rpm
 
@@ -362,3 +399,6 @@ jobs:
 
       - name: "Run test: web interface"
         run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-tests.sh
+
+      - name: "Run test: web interface removal"
+        run: bash ${GITHUB_WORKSPACE}/tests/ci/run-web-uninstall-tests.sh

@@ -243,6 +243,14 @@ try:
                 Path(DATA_DIR).mkdir(parents=True, exist_ok=True, mode=0o755)
 
             #
+            # Create database file if it does not exist, writable by the group of DATA_DIR which is shared with the web interface
+            # (SQLite creates it with 0644 permissions, and gives the database permissions to the -wal and -shm files, which the web interface must write)
+            #
+            if not Path(DB_FILE).exists():
+                Path(DB_FILE).touch()
+                Path(DB_FILE).chmod(0o664)
+
+            #
             # Add message to batch
             #
             add_to_batch(line.rstrip())

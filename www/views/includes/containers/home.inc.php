@@ -4,7 +4,7 @@
             <img src="/assets/icons/ban.svg" class="icon-np icon-medium" />
             <div>
                 <div class="flex align-item-center column-gap-8">
-                    <a href="/ip?ip=<?= $mostBlockedIP['Source_ip'] ?>" target="_blank" rel="noopener"><p class="kpi-value" title="blocked <?= $mostBlockedIP['count'] ?> times since <?= $firstDate ?>"><?= $mostBlockedIP['Source_ip'] ?></p></a>
+                    <a href="/ip?ip=<?= $mostBlockedIP['Source_ip'] ?>" target="_blank" rel="noopener"><p class="kpi-value" data-tooltip="Blocked <?= $mostBlockedIP['count'] ?> times since <?= $firstDate ?>"><?= $mostBlockedIP['Source_ip'] ?></p></a>
                 </div>
                 <p class="mediumopacity-cst">Most dropped IP</p>
             </div>
@@ -14,7 +14,7 @@
             <img src="/assets/icons/ban.svg" class="icon-np icon-medium" />
             <div>
                 <div class="flex align-item-center column-gap-8">
-                    <a href="/port?port=<?= $mostBlockedPort['port'] ?>" target="_blank" rel="noopener"><p class="kpi-value" title="blocked <?= $mostBlockedPort['count'] ?> times since <?= $firstDate ?>"><?= $mostBlockedPort['port'] ?></p></a>
+                    <a href="/port?port=<?= $mostBlockedPort['port'] ?>" target="_blank" rel="noopener"><p class="kpi-value" data-tooltip="Blocked <?= $mostBlockedPort['count'] ?> times since <?= $firstDate ?>"><?= $mostBlockedPort['port'] ?></p></a>
                     <p class="label-white"><?= $mostBlockedPort['protocol'] ?></p>
                 </div>
                 <p class="mediumopacity-cst">Most dropped port</p>
@@ -26,7 +26,7 @@
         <div class="flex flex-wrap justify-space-between column-gap-10 row-gap-10">
             <h6 class="margin-top-0">TOP 10 DROPPED IP & PORTS</h6>
 
-            <input id="top-10-drop-day" type="date" class="input-medium" name="date" value="<?= $date ?>" min="<?= $firstDate ?>" max="<?= date('Y-m-d') ?>">
+            <input id="top-10-drop-day" type="date" class="input-medium" name="date" value="<?= htmlspecialchars($date) ?>" min="<?= $firstDate ?>" max="<?= date('Y-m-d') ?>">
         </div>
 
         <div id="main-charts">

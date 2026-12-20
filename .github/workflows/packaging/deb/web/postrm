@@ -14,6 +14,28 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     if [ "$RESTART_RSYSLOG" = true ] && systemctl is-active --quiet rsyslog; then
         systemctl restart rsyslog --quiet
     fi
+
+    # Remove the nginx vhost and the PHP-FPM pool of the web interface
+    RELOAD_NGINX=false
+
+    for FILE in /etc/nginx/sites-enabled/palisade-web.conf /etc/nginx/sites-available/palisade-web.conf; do
+        if [ -e "$FILE" ] || [ -L "$FILE" ]; then
+            rm -f "$FILE"
+            RELOAD_NGINX=true
+        fi
+    done
+
+    if [ "$RELOAD_NGINX" = true ] && systemctl is-active --quiet nginx 2> /dev/null; then
+        systemctl reload nginx --quiet
+    fi
+
+    if [ -f /etc/php/8.5/fpm/pool.d/palisade-web.conf ]; then
+        rm -f /etc/php/8.5/fpm/pool.d/palisade-web.conf
+
+        if systemctl is-active --quiet php8.5-fpm 2> /dev/null; then
+            systemctl reload php8.5-fpm --quiet
+        fi
+    fi
 fi
 
 exit 0

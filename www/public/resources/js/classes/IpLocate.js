@@ -1,6 +1,8 @@
 class IpLocate {
     /**
-     *  Locate an IP address using the ip-api.com API
+     *  Locate an IP address using the ip-api.com API (requested by the server, which caches the results)
+     *  ajaxRequest() is not used as it stores the response in a global variable, which would be overwritten by the other
+     *  locate requests running at the same time
      *  @param {string} ip - The IP address to locate
      *  @returns {Promise} - A promise that resolves with the location data or rejects with an error message
      */
@@ -8,30 +10,29 @@ class IpLocate {
     {
         return new Promise((resolve, reject) => {
             $.ajax({
-                type: "GET",
-                // Call /api/ip/ endpoint which will redirect to the ip-api.com
-                url: "/api/ip/" + ip,
-                success: function (data, textStatus, jqXHR) {
-                    /**
-                     *  Retrieve and print success message
-                     */
-                    const result = jQuery.parseJSON(jqXHR.responseText);
-
-                    /**
-                     *  If status is not 'success', print error message
-                     */
-                    if (result.status != 'success') {
-                        reject('Failed to retrieve location for this IP address (status: ' + result.status + '): ' + result.message);
-                        return;
-                    }
-
-                    /**
-                     *  Return the result
-                     */
-                    resolve(result);
+                type: "POST",
+                url: "/ajax/controller.php",
+                data: {
+                    sourceUrl: window.location.href,
+                    sourceUri: window.location.pathname,
+                    controller: 'general',
+                    action: 'locate-ip',
+                    ip: ip
+                },
+                dataType: "json",
+                success: function (data) {
+                    resolve(data.message);
                 },
                 error: function (jqXHR, textStatus, thrownError) {
-                    const errorMsg = thrownError || jqXHR.responseText || textStatus || 'Unknown error';
+                    let errorMsg = thrownError || textStatus || 'Unknown error';
+
+                    // Use the error message returned by the server, if any
+                    try {
+                        errorMsg = JSON.parse(jqXHR.responseText).message || errorMsg;
+                    } catch (e) {
+                        // The response is not JSON, keep the HTTP error
+                    }
+
                     reject('Failed to retrieve location for this IP address: ' + errorMsg);
                 },
             });
@@ -101,7 +102,8 @@ class IpLocate {
                 /**
                  *  Print error message
                  */
-                $(this).html('<img src="/assets/icons/error.svg" class="icon-np" title="' + error + '" />');
+                // The title is set with attr() as the error message comes from the server and is not HTML escaped
+                $(this).empty().append($('<img>').attr({ src: '/assets/icons/error.svg', class: 'icon-np', title: error }));
             });
         });
     }

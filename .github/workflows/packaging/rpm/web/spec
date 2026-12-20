@@ -12,6 +12,11 @@ Requires: palisade >= 1.0.0
 Requires: python3
 Requires: python3-yaml
 Requires: python3-dateutil
+# Web server and PHP 8.5 (provided by the php:remi-8.5 module of the Remi repository)
+Requires: nginx
+Requires: php-fpm >= 8.5
+Requires: php-sqlite3
+Requires: php-yaml
 
 %description
 Palisade web interface, to easily visualize the traffic dropped by the firewall.
@@ -30,9 +35,68 @@ find /opt/palisade/www -type d -exec chmod 755 {} \;
 find /opt/palisade/www -type f -exec chmod 644 {} \;
 chmod 755 /opt/palisade/www/bin/rsyslog-to-database.py
 
+PHP_POOL="/etc/php-fpm.d/palisade-web.conf"
+PHP_SOCKET="/run/php-fpm/palisade-web.sock"
+NGINX_VHOST="/etc/nginx/conf.d/palisade-web.conf"
+
+# Database directory, written by the script run by rsyslog (as root) and read by the PHP-FPM pool (as nginx)
+# In SQLite WAL mode, the readers must be able to create and write the -wal and -shm files: the directory and the database are writable
+# by the nginx group, the setgid bit gives this group to the files created in the directory
+mkdir -p /var/lib/palisade
+# The database is created here, otherwise it could be created by the web interface with permissions preventing rsyslog from writing it
+touch /var/lib/palisade/palisade.db
+chown -R root:nginx /var/lib/palisade
+chmod 2775 /var/lib/palisade
+find /var/lib/palisade -type f -exec chmod 664 {} \;
+
+# With SELinux, rsyslog can only write in the directory if it has the type given by SELinux when rsyslog creates it (syslogd_var_lib_t)
+if command -v selinuxenabled > /dev/null 2>&1 && selinuxenabled; then
+    chcon -R -t syslogd_var_lib_t /var/lib/palisade
+    echo "Warning: SELinux is enabled, it may prevent the web interface (nginx and PHP-FPM) from reading the database in /var/lib/palisade"
+fi
+
+# Deploy the PHP-FPM pool of the web interface (overwritten on each upgrade)
+if [ -d /etc/php-fpm.d ]; then
+    sed -e "s#__WEB_USER__#nginx#g" -e "s#__DB_GROUP__#nginx#g" -e "s#__PHP_SOCKET__#$PHP_SOCKET#g" /opt/palisade/www/templates/php-fpm-pool > "$PHP_POOL"
+    chmod 644 "$PHP_POOL"
+
+    # Reload PHP-FPM if it is running and if its configuration is valid (an invalid configuration would stop it)
+    if systemctl is-active --quiet php-fpm 2> /dev/null; then
+        if php-fpm -t > /dev/null 2>&1; then
+            systemctl reload php-fpm --quiet
+        else
+            echo "Warning: PHP-FPM configuration is invalid, php-fpm has not been reloaded (check with: php-fpm -t)"
+        fi
+    fi
+fi
+
+# Deploy the nginx vhost of the web interface, only if it does not exist (or has not been disabled) so that it can be customized
+if [ -d /etc/nginx/conf.d ] && [ ! -f "$NGINX_VHOST" ] && [ ! -f "$NGINX_VHOST.disabled" ]; then
+    sed "s#__PHP_SOCKET__#$PHP_SOCKET#g" /opt/palisade/www/templates/nginx-vhost > "$NGINX_VHOST"
+    chmod 644 "$NGINX_VHOST"
+
+    # Disable the vhost if the nginx configuration is invalid with it, so that nginx can still be started
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "$NGINX_VHOST" "$NGINX_VHOST.disabled"
+        echo "Warning: nginx configuration is invalid, the web interface vhost has been disabled (check with: nginx -t, then enable it with: mv $NGINX_VHOST.disabled $NGINX_VHOST)"
+    elif systemctl is-active --quiet nginx 2> /dev/null; then
+        # Reload nginx if it is running
+        systemctl reload nginx --quiet
+    fi
+fi
+
+# The location of the IP addresses is now requested by PHP: warn if a vhost written for a previous version still has the reverse proxy
+# to ip-api.com, as nginx fails to start if this host name cannot be resolved when it starts (e.g. when the network is not ready at boot)
+if [ -d /etc/nginx ]; then
+    IP_API_VHOSTS="$(grep -rlsF 'proxy_pass http://ip-api.com' /etc/nginx/ || true)"
+
+    if [ -n "$IP_API_VHOSTS" ]; then
+        echo "Warning: the 'location /api/ip' reverse proxy to ip-api.com is no longer needed by the web interface and should be removed from: $(tr "\n" " " <<< "$IP_API_VHOSTS")"
+    fi
+fi
+
 # Deploy rsyslog configuration to store the dropped packets in the database
 # (it must be loaded before /etc/rsyslog.d/20-palisade.conf from the palisade package, which stops the processing of these messages)
-# /var/lib/palisade is not created here: when rsyslog creates it, SELinux gives it a type that rsyslog can write (syslogd_var_lib_t)
 if [ -d /etc/rsyslog.d ]; then
     \cp /opt/palisade/www/templates/nftables-rsyslog /etc/rsyslog.d/10-palisade-web.conf
     chmod 644 /etc/rsyslog.d/10-palisade-web.conf
@@ -44,13 +108,38 @@ if [ -d /etc/rsyslog.d ]; then
 fi
 
 %postun
-# Remove the rsyslog configuration when the package is removed (not upgraded), otherwise rsyslog would try to run the removed script
-if [ "$1" -eq 0 ] && [ -f /etc/rsyslog.d/10-palisade-web.conf ]; then
-    rm -f /etc/rsyslog.d/10-palisade-web.conf
+# When the package is removed (not upgraded)
+if [ "$1" -eq 0 ]; then
+    # Remove the rsyslog configuration, otherwise rsyslog would try to run the removed script
+    if [ -f /etc/rsyslog.d/10-palisade-web.conf ]; then
+        rm -f /etc/rsyslog.d/10-palisade-web.conf
 
-    # Restart rsyslog if it is running
-    if systemctl is-active --quiet rsyslog; then
-        systemctl restart rsyslog --quiet
+        # Restart rsyslog if it is running
+        if systemctl is-active --quiet rsyslog; then
+            systemctl restart rsyslog --quiet
+        fi
+    fi
+
+    # Remove the nginx vhost and the PHP-FPM pool of the web interface
+    RELOAD_NGINX=false
+
+    for FILE in /etc/nginx/conf.d/palisade-web.conf /etc/nginx/conf.d/palisade-web.conf.disabled; do
+        if [ -f "$FILE" ]; then
+            rm -f "$FILE"
+            RELOAD_NGINX=true
+        fi
+    done
+
+    if [ "$RELOAD_NGINX" = true ] && systemctl is-active --quiet nginx 2> /dev/null; then
+        systemctl reload nginx --quiet
+    fi
+
+    if [ -f /etc/php-fpm.d/palisade-web.conf ]; then
+        rm -f /etc/php-fpm.d/palisade-web.conf
+
+        if systemctl is-active --quiet php-fpm 2> /dev/null; then
+            systemctl reload php-fpm --quiet
+        fi
     fi
 fi
 
