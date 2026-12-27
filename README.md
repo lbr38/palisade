@@ -1,344 +1,169 @@
 Palisade
 ========
 
-A python program to easily manage nftables firewall rules using YAML.
+Manage your nftables firewall with simple YAML files.
 
-- Language: **Python 3.x**
-- Backend: **nftables**
-- IPv6 compatible
+- Input, output, forward and NAT rules
+- IPv4 and IPv6
 - Docker compatible
-
-```
-             _ _               _       
- _ __   __ _| (_)___  __ _  __| | ___  
-| '_ \ / _` | | / __|/ _` |/ _` |/ _ \ 
-| |_) | (_| | | \__ \ (_| | (_| |  __/ 
-| .__/ \__,_|_|_|___/\__,_|\__,_|\___| 
-|_|                                    
-
-Available parameters:
-  --help, -h          : Print this help
-  --quiet, -q         : Enable quiet mode (answer yes to all questions)
-  --debug             : Enable debug mode
-  --dry-run, -d       : Enable dry run mode
-  --no-persist        : Do not save rules to /etc/nftables.conf
-  --print, -p         : Print the rules currently in place
-  --list-sources, -ls : List current sources
-  --restore [file]    : Restore a backup of the ruleset (the most recent one if no file is specified)
-```
+- Automatic backup before each change
+- Optional [web interface](#web-interface) to visualize the dropped traffic
 
 Install
 =======
 
-<img src="https://github.com/user-attachments/assets/6bf74c2c-c8bc-4ffd-9fa4-ba1d89de0b27" width="18" /> **Debian 11/12, Ubuntu 22.04 and newer**
+Run all the commands of this page as root.
+
+<img src="https://github.com/user-attachments/assets/6bf74c2c-c8bc-4ffd-9fa4-ba1d89de0b27" width="18" /> **Debian 12/13, Ubuntu 22.04 and newer**
 
 ```shell
 curl -sS https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub | gpg --dearmor > /etc/apt/trusted.gpg.d/packages.repomanager.net.gpg
-```
 
-```shell
 cat << EOF > /etc/apt/sources.list.d/palisade.list
 deb https://packages.repomanager.net/repo/deb/palisade/debian/main/prod debian main
 EOF
-```
 
-```shell
 apt update
 apt install palisade
 ```
 
-<img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 8 based OS (RedHat, CentOS, Alma...)**
+<img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 9 and 10 based OS (RedHat, CentOS, Alma...)**
 
 ```shell
 cat << EOF > /etc/yum.repos.d/palisade.repo
 [palisade]
 name=palisade repo on packages.repomanager.net
-baseurl=https://packages.repomanager.net/repo/rpm/palisade/8/prod
+baseurl=https://packages.repomanager.net/repo/rpm/palisade/$(rpm -E %rhel)/prod
 enabled=1
 gpgkey=https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub
 gpgcheck=1
 EOF
-```
 
-```shell
 dnf install palisade
 ```
 
-<img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 9 based OS (RedHat, CentOS, Alma...)**
+Quick start
+===========
 
-```shell
-cat << EOF > /etc/yum.repos.d/palisade.repo
-[palisade]
-name=palisade repo on packages.repomanager.net
-baseurl=https://packages.repomanager.net/repo/rpm/palisade/9/prod
-enabled=1
-gpgkey=https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub
-gpgcheck=1
-EOF
-```
+> [!WARNING]
+> By default, all inbound traffic that is not explicitly allowed is dropped. Allow your own IP address to reach SSH before applying the rules, or you will lose access to the server.
 
-```shell
-dnf install palisade
-```
-
-<img src="https://github.com/user-attachments/assets/f14deb0d-bf59-4147-844b-b8a2762f7f13" width="18" /> **RHEL 10 based OS (RedHat, CentOS, Alma...)**
-
-```shell
-cat << EOF > /etc/yum.repos.d/palisade.repo
-[palisade]
-name=palisade repo on packages.repomanager.net
-baseurl=https://packages.repomanager.net/repo/rpm/palisade/10/prod
-enabled=1
-gpgkey=https://packages.repomanager.net/repo/gpgkeys/packages.repomanager.net.pub
-gpgcheck=1
-EOF
-```
-
-```shell
-dnf install palisade
-```
-
-How to
-======
-
-1. Define the IP adresses
-2. Define rulesets
-3. Apply
-
-Define source IP addresses
---------------------------
-
-Create YAML files with the IP you trust or want to block and give them a name. They can then be used in the rulesets. Example:
-
-```shell
-vim /opt/palisade/sources/trusted_networks.yml
-```
+**1. Name the IP addresses you trust**, in `/opt/palisade/sources/trusted_networks.yml`:
 
 ```yaml
 ---
-# home
 home_lan: 192.168.0.0/24
-
-# work
 office_public: 5.6.7.8
 ```
 
-Define rulesets
----------------
-
-Name your rulesets after the network interface they apply to easily identify them. For example `eth0.yml`.
-
-```shell
-vim /opt/palisade/rules/eth0.yml
-```
+**2. Allow them to reach SSH**, in `/opt/palisade/rules/eth0.yml` (replace `eth0` with your network interface):
 
 ```yaml
 ---
-# The network interface name (use 'any' to apply to all interfaces)
 eth0:
-  # The IP version of the interface (v4 or v6)
   ipv4:
-    # The input rules
     input:
-      # The rule description name
       ssh:
-        # The protocol (tcp, udp, icmp or any)
-        # 'any' applies to all protocols, or to both tcp and udp when ports are specified
-        # 'icmp' only matches ping requests (echo-request), ICMP packets related to existing connections are always accepted
         protocol: tcp
-
-        # The port(s) (use 'any' to apply to all ports) (no need to specify the ports for icmp)
-        ports:
-          - 22
-
-        # The source name(s) or IP addresses to allow
+        ports: 22
         allow:
           - home_lan
           - office_public
-          # It can also be a CIDR range
-          - 12.34.0.0/16
-
-        # The source name(s) or IP addresses to reject
-        drop:
-          - malicious_ip
-          - malicious_ip2
-          - malicious_ip3
-          - 1.2.3.4
-
-    # The output rules (same syntax as the input rules, but 'allow' and 'drop' are the destinations
-    # of the outbound packets, and the interface is the outbound interface)
-    output:
-      # Allow DNS queries to the trusted resolvers only
-      dns:
-        protocol: udp
-        ports:
-          - 53
-        allow:
-          - 9.9.9.9
-          - 1.1.1.1
-
-      # Block all outbound traffic to a malicious network
-      malicious:
-        protocol: any
-        drop:
-          - 10.66.0.0/16
 ```
 
-By default, `output_default_policy` is `accept`: output rules are only useful to `drop` some destinations. Set `output_default_policy: drop` in the configuration file to only allow the outbound traffic explicitly defined in the output rules (established connections, loopback and IPv6 neighbor discovery are always allowed).
-
-Advanced ruleset example (forward)
-----------------------------------
-
-This is an example of a forward ruleset. It allows traffic from the LAN to the WAN and blocks traffic from the guest network to the LAN.
+**3. Check the rules, then apply them:**
 
 ```shell
-vim /opt/palisade/rules/eth0.yml
-```
-
-```yaml
----
-eth0:
-  ipv4:
-    forward:
-      lan_to_wan:
-        action: accept
-        log: true
-        log_prefix: FW-LAN-WAN
-        rules:
-          - from_interface: br0
-            to_interface: eth0
-            from_source: home_lan
-            protocol: tcp
-            to_port: 443
-
-          - from_interface: br0
-            to_interface: eth0
-            from_source: home_lan
-            protocol: udp
-            to_port: 53
-
-      block_guest_to_lan:
-        action: drop
-        rules:
-          - from_interface: br1
-            to_interface: br0
-            from_source: guest_lan
-
-  ipv6:
-    forward:
-      allow_v6_dns:
-        action: accept
-        rules:
-          - from_interface: br0
-            to_interface: eth0
-            from_source: 2001:db8:1::/64
-            protocol: udp
-            to_port: 53
-```
-
-Forward rule fields:
-
-- `action` (optional): `accept` (default), `drop` or `reject`.
-- `log` (optional): `true`/`false` (default `false`).
-- `log_prefix` (optional): custom nftables log prefix.
-- `rules` (required): list of match objects.
-- Match object fields: `from_interface`, `to_interface`, `from_source`, `to_destination`, `protocol`, `from_port`, `to_port`. At least one of `from_interface` or `to_interface` is required, the other fields are optional.
-
-Notes:
-
-- `from_source` and `to_destination` can be either a source alias from `/opt/palisade/sources/*.yml` or a direct IP/CIDR value.
-- `protocol` can be `tcp`, `udp`, `icmp` or `any` (default). `any` means all protocols, or both `tcp` and `udp` when ports are specified.
-- `from_port` and `to_port` can be a port or a list of ports, they can only be used when `protocol` is `tcp`, `udp` or `any`.
-- Forwarded traffic that does not match any rule is handled by the `forward_default_policy` of the configuration file (`drop` by default). No final drop rule is added to the FORWARD chain, so that rules appended by other services (e.g. docker) keep working.
-
-Advanced ruleset example (NAT)
-------------------------------
-
-This is an example of a NAT ruleset. It redirects the HTTP port of the public address to a server of the LAN (DNAT) and masquerades the traffic of the LAN going to the WAN (SNAT).
-
-```shell
-vim /opt/palisade/rules/nat.yml
-```
-
-```yaml
----
-eth0:
-  ipv4:
-    nat:
-      prerouting:
-        web_server:
-          in_interface: eth0
-          destination: office_public
-          protocol: tcp
-          to_port: 80
-          to_destination: 192.168.0.10
-
-      postrouting:
-        lan_to_wan:
-          out_interface: eth0
-          source: home_lan
-          masquerade: true
-
-        # Alternatively, translate to a fixed address (SNAT)
-        # lan_to_wan:
-        #   out_interface: eth0
-        #   source: home_lan
-        #   to_source: 5.6.7.8
-```
-
-NAT rule fields:
-
-- `prerouting` (DNAT) rules: `in_interface`, `destination`, `protocol`, `to_port` (all optional) and `to_destination` (required).
-- `postrouting` (SNAT) rules: `out_interface`, `source`, `protocol` (all optional) and either `to_source` or `masquerade: true` (required).
-- `protocol` can be `tcp`, `udp` or `any` (default). `any` means all protocols, or both `tcp` and `udp` when `to_port` is specified.
-- `destination`, `to_destination`, `source` and `to_source` can be either a source alias from `/opt/palisade/sources/*.yml` or a direct IP/CIDR value.
-
-Rules validation and merging
-----------------------------
-
-All the rules files are checked before applying anything: an unknown parameter, an invalid protocol or port, or a key defined twice in the same file is reported as an error, so that a typo can never lead to a rule silently ignored or matching more traffic than expected.
-
-Rules with the same name defined in several files (e.g. a `ssh` rule in `eth0.yml` and in `admins.yml`) are merged (sources and ports are combined), as long as they use the same protocol. Otherwise an error is displayed.
-
-Apply the rules
----------------
-
-Must be run as root.
-
-```shell
+palisade --dry-run
 palisade
 ```
 
-Check the rules
----------------
+Open a new SSH connection to check that you still have access before closing the current one. If something is wrong, go back with `palisade --restore`.
 
-Print the rules currently in place as tables (one table per nftables table, the content of the drop sets and the source names are displayed):
-
-```shell
-palisade --print
-```
-
-The raw ruleset can still be listed with the nftables native command:
+**4. Load the rules at boot:**
 
 ```shell
-nft list ruleset
+systemctl enable nftables
 ```
 
-Change default policies
------------------------
+Use `palisade --print` at any time to display the rules in place.
 
-Edit the `/opt/palisade/config.yml` file and change the `input_default_policy` / `output_default_policy` / `forward_default_policy` values to `accept` or `drop`.
+Rules
+=====
 
-With a default policy set to `accept`, the traffic that does not match any rule is accepted (and not logged). Default values are `drop` for input and forward, `accept` for output.
+Add as many files as you need in `/opt/palisade/sources` and `/opt/palisade/rules`, then run `palisade` to apply the changes.
 
-If a parameter is missing from the configuration file, it is added with its default value.
+```yaml
+---
+# Network interface, or 'any' for all interfaces
+eth0:
+  # ipv4 or ipv6
+  ipv4:
+    # Inbound traffic: 'allow' and 'drop' are the sources
+    input:
+      web:
+        protocol: tcp
+        ports: [80, 443]
+        allow: any
+        drop:
+          - 1.2.3.4
+          - 10.66.0.0/16
 
-Backups and restore
--------------------
+      ping:
+        protocol: icmp
+        allow: any
 
-Before applying the rules, the current ruleset and `/etc/nftables.conf` are saved to `/opt/palisade/backups` (backups are kept 15 days). If something fails after the rules have been applied, the backup is automatically restored.
+    # Outbound traffic: 'allow' and 'drop' are the destinations
+    output:
+      blocked_network:
+        protocol: any
+        drop: 10.66.0.0/16
+```
 
-To manually restore a backup:
+| Field | Value |
+|---|---|
+| `protocol` | `tcp`, `udp`, `icmp` (ping) or `any` |
+| `ports` | A port, a list of ports or `any` (default) |
+| `allow` | Source names, IP addresses or CIDR ranges, or `any` |
+| `drop` | Source names, IP addresses or CIDR ranges. Takes priority over `allow` |
+
+To route traffic between interfaces, see [Forward and NAT rules](docs/forward-and-nat.md).
+
+Configuration
+=============
+
+`/opt/palisade/config.yml` is created on the first run with these default values:
+
+```yaml
+ipv4:
+  # What to do with the traffic that does not match any rule: accept or drop
+  input_default_policy: drop
+  output_default_policy: accept
+  forward_default_policy: drop
+  # Log the packets dropped by the input and output policies to /var/log/nftables.log (requires rsyslog)
+  log_dropped_traffic: false
+ipv6:
+  input_default_policy: drop
+  output_default_policy: accept
+  forward_default_policy: drop
+  log_dropped_traffic: false
+# Number of days the logs are kept in the web interface
+log_retention_days: 30
+# Services to restart after the rules have been applied
+restart_services: []
+```
+
+If you use Docker, add `docker` to `restart_services` so that it creates its own rules again:
+
+```yaml
+restart_services:
+  - docker
+```
+
+Restore a backup
+================
+
+The current rules are saved to `/opt/palisade/backups` before each change, and kept 15 days.
 
 ```shell
 # Restore the most recent backup
@@ -348,55 +173,42 @@ palisade --restore
 palisade --restore 2026-01-01_10-00-00_ruleset.json
 ```
 
-Rules created by iptables-nft (e.g. by docker) using xtables extensions cannot be restored by nftables: restart the services that created them (the services listed in `restart_services` are restarted automatically after a restore).
+Rules created by Docker cannot be restored by nftables: Docker must be restarted, which is automatic if it is in `restart_services`.
 
-Log dropped packets
--------------------
+Command line
+============
 
-- rsyslog is required
-
-Edit the `/opt/palisade/config.yml` file and change the `log_dropped_traffic` value to `True` to log the dropped packets.
-
-Only the inbound and outbound packets dropped by the default input/output policies are logged. Forwarded packets dropped by the default forward policy are not logged (use `log: true` on a forward rule to log a specific traffic).
-
-Raw logs are stored in `/var/log/nftables.log`. If the `palisade-web` package is installed, they are also stored in a dedicated database under `/var/lib/palisade/palisade.db` (database is used by the web interface).
-
-`log_retention_days` defines how many days the logs are kept in the database (default is 30 days).
-
-Restart services after applying the rules
------------------------------------------
-
-Edit the `/opt/palisade/config.yml` file and edit the `restart_services` list to include the services you want to restart after applying the rules.
-
-Example:
-
-```yaml
-ipv4:
-  input_default_policy: drop
-  output_default_policy: accept
-  forward_default_policy: drop
-  log_dropped_traffic: True
-ipv6:
-  input_default_policy: drop
-  output_default_policy: accept
-  forward_default_policy: drop
-  log_dropped_traffic: True
-log_retention_days: 30
-restart_services: 
-  - docker
+```
+--help, -h          : Print this help
+--quiet, -q         : Enable quiet mode (answer yes to all questions)
+--debug             : Enable debug mode
+--dry-run, -d       : Enable dry run mode
+--no-persist        : Do not save rules to /etc/nftables.conf
+--print, -p         : Print the rules currently in place
+--list-sources, -ls : List current sources
+--restore [file]    : Restore a backup of the ruleset (the most recent one if no file is specified)
 ```
 
 Web interface
 =============
 
-A web interface is available to easily visualize the dropped traffic. It is distributed as a dedicated package, with its own version.
+An optional package to visualize the dropped traffic.
 
-The package installs nginx and PHP 8.5, and deploys a nginx vhost and a PHP-FPM pool: the web interface is then available on `http://<SERVER-IP>:8080`.
+<div align="center">
+    <img src="docs/images/screenshot1.png" alt="Top 10 dropped IP addresses and ports">
+    &nbsp;
+    <img src="docs/images/screenshot2.png" alt="Dropped traffic on a port">
+    &nbsp;
+    <img src="docs/images/screenshot3.png" alt="Dropped traffic from an IP address">
+</div>
+<br>
 
-PHP 8.5 is not available in the distribution repositories (except on Ubuntu 26.04 and newer): add the following repository first.
+**1. Add the PHP 8.5 repository** (not needed on Ubuntu 26.04 and newer):
+
+<details>
+<summary>Debian</summary>
 
 ```shell
-# Debian
 apt install ca-certificates curl
 curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb
 dpkg -i /tmp/debsuryorg-archive-keyring.deb
@@ -408,18 +220,32 @@ Components: main
 Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
 EOF
 apt update
+```
 
-# Ubuntu 22.04 and 24.04
+</details>
+
+<details>
+<summary>Ubuntu 22.04 and 24.04</summary>
+
+```shell
 apt install software-properties-common
 LC_ALL=C.UTF-8 add-apt-repository ppa:ondrej/php
+```
 
-# RHEL based OS (8, 9 and 10, EPEL repository must be installed)
+</details>
+
+<details>
+<summary>RHEL 9 and 10 based OS (the EPEL repository must be installed)</summary>
+
+```shell
 dnf install https://rpms.remirepo.net/enterprise/remi-release-$(rpm -E %rhel).rpm
 dnf module reset php
 dnf module enable php:remi-8.5
 ```
 
-Then install the package:
+</details>
+
+**2. Install the package:**
 
 ```shell
 # Debian based OS
@@ -427,34 +253,11 @@ apt install palisade-web
 
 # RHEL based OS
 dnf install palisade-web
+systemctl enable --now nginx php-fpm
 ```
 
-<div align="center">
-    <img src="https://github.com/user-attachments/assets/b42d27e9-4d83-4245-b771-33aa1a094b6e">
-    &nbsp;
-    <img src="https://github.com/user-attachments/assets/20b3c3f2-66b3-46f3-baa2-7ee9492bce6c">
-    &nbsp;
-    <img src="https://github.com/user-attachments/assets/ec0801b2-a9f7-42e5-b28e-8e02790b1b41">
-    &nbsp;
-    <img src="https://github.com/user-attachments/assets/721aaaf7-2210-40d1-ad5f-3995cce2c828">
-</div>
-<br>
+**3. Set `log_dropped_traffic: true`** in `/opt/palisade/config.yml` (rsyslog must be installed), and allow **only trusted IP addresses** to reach port 8080 in your rules. Then run `palisade`.
 
-**Requirements to use the web interface**:
+**4. Log in** on `http://<SERVER-IP>:8080` with `admin` / `palisade`, and change the password from the user icon at the top right.
 
-- Set the `log_dropped_traffic` options to `True` in the configuration file to enable logging of dropped packets.
-- The web interface has no authentication: only allow trusted IP addresses to reach port 8080 in your palisade rules.
-- SSL certificate is recommended unless you are using it only on a local network.
-- The location of the IP addresses is requested by the server (PHP) to `http://ip-api.com` and cached for 7 days in `/var/lib/palisade/ip-location.db`: the server must be allowed to reach it on port 80. A `location /api/ip` reverse proxy to ip-api.com is no longer needed in the nginx vhost and can be removed (nginx fails to start if ip-api.com cannot be resolved when it starts).
-
-**Files deployed by the package**:
-
-| | Debian based OS | RHEL based OS |
-|---|---|---|
-| nginx vhost | `/etc/nginx/sites-available/palisade-web.conf` | `/etc/nginx/conf.d/palisade-web.conf` |
-| PHP-FPM pool | `/etc/php/8.5/fpm/pool.d/palisade-web.conf` | `/etc/php-fpm.d/palisade-web.conf` |
-
-- The nginx vhost is never overwritten on upgrade: it can be edited to change the port, set a server name or enable SSL. To disable it, remove the `/etc/nginx/sites-enabled/palisade-web.conf` link (Debian) or rename it to `palisade-web.conf.disabled` (RHEL).
-- The PHP-FPM pool is overwritten on upgrade.
-- Both are deleted when the package is removed.
-- On RHEL based OS, SELinux may prevent nginx and PHP-FPM from reading the database written by rsyslog in `/var/lib/palisade`.
+To enable SSL, change the port or reset the password, see [Web interface settings](docs/web-interface.md).

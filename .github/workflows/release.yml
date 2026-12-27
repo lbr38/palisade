@@ -276,6 +276,16 @@ jobs:
           body: |
             **Changes**
               - Web interface is now distributed as a dedicated package (palisade-web)
+              - Added authentication to the web interface. Default account: `admin` / `palisade`
+              - Improved performance, mostly on the IP and port pages and when loading the location of the IP addresses
+              - Dropped packets are now written to the database by batches to reduce disk usage: they are displayed after a few seconds
+              - Reduced the size of the database, by removing unused indexes
+              - Packets older than `log_retention_days` are now deleted once a day instead of once a week. The database file no longer shrinks after this cleanup, the freed space is reused by the next packets
+
+            **Upgrade notes**
+              - Change the default password after the first login, from the userspace panel (user icon at the top right)
+              - The indexes of an existing database are rebuilt in the background after the installation. This can take several minutes on a large database, the web interface may be slow in the meantime
+              - This operation temporarily requires free disk space in `/var/lib/palisade`, up to twice the size of `palisade.db`
           draft: false
           prerelease: false
 
@@ -346,7 +356,6 @@ jobs:
         if: needs.versions.outputs.release == 'true'
         run: |
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade_${{ env.VERSION }}_all.deb" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/packages
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1590/packages
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/packages
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -F "packages[]=@$HOME/assets/palisade/palisade-${{ env.VERSION }}.noarch.rpm" ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/packages
 
@@ -354,6 +363,5 @@ jobs:
       - name: Rebuild repositories
         run: |
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/115/snapshots/1591/rebuild
-          curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/114/snapshots/1590/rebuild
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/113/snapshots/1589/rebuild
           curl --fail-with-body -L --post301 -s -q -X POST -H "Authorization: Bearer ${{ secrets.REPOSITORY_TOKEN }}" -H "Content-Type: application/json" -d '{"gpg_sign": true}' ${{ secrets.REPOSITORY_URL }}/api/v3/repositories/local/112/snapshots/1588/rebuild

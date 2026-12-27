@@ -1,8 +1,32 @@
 /**
- *  Event: hide alerts on escape button press (tooltips are hidden by the Tooltip class)
+ *  Event: redirect to the login page when an ajax request is refused because the session has expired
+ */
+$(document).ajaxError(function (event, jqXHR) {
+    if (jqXHR.status === 401) {
+        window.location.href = '/login';
+    }
+});
+
+/**
+ *  Event: open a slide panel
+ */
+$(document).on('click','.get-panel-btn',function () {
+    mypanel.get($(this).attr('panel'));
+});
+
+/**
+ *  Event: close a slide panel
+ */
+$(document).on('click','.slide-panel-close-btn',function () {
+    mypanel.close($(this).attr('slide-panel'));
+});
+
+/**
+ *  Event: hide slide panels and alerts on escape button press (tooltips are hidden by the Tooltip class)
  */
 $(document).keyup(function (e) {
     if (e.key === "Escape") {
+        mypanel.close();
         myalert.close();
     }
 });

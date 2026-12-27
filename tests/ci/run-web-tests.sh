@@ -9,12 +9,17 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 WWW_DIR="/opt/palisade/www"
 DB_FILE="/var/lib/palisade/palisade.db"
+USERS_DB="/var/lib/palisade/users.db"
 TEST_SOCKET="/run/palisade-test.sock"
 TEST_CONF="/etc/rsyslog.d/00-palisade-test.conf"
 RSYSLOG_PID_FILE="/run/palisade-test-rsyslogd.pid"
 PHP_VERSION="8.5"
 NGINX_PID_FILE="/run/nginx.pid"
 WEB_URL="http://127.0.0.1:8080"
+# New password given to the default account (admin) of the web interface, from the userspace panel
+WEB_PASSWORD="palisade-ci-password"
+# Session cookie of the web interface, kept between the requests
+COOKIE_JAR="$(mktemp)"
 
 # Paths of the PHP-FPM pool and the nginx vhost deployed by the package
 if [ -f /etc/debian_version ]; then
@@ -48,7 +53,7 @@ cleanup() {
     if [ -f "$PHP_FPM_PID_FILE" ]; then
         kill "$(cat "$PHP_FPM_PID_FILE")" 2> /dev/null || true
     fi
-    rm -f "$TEST_CONF"
+    rm -f "$TEST_CONF" "$COOKIE_JAR"
 }
 
 # Return true if the process of the pid file is running
@@ -56,37 +61,55 @@ is_running() {
     [ -f "$1" ] && kill -0 "$(cat "$1")" 2> /dev/null
 }
 
-# Print the HTTP status code of the URL on the first line, then the response body
-http_get() {
-    python3 - "$1" <<'PYTHON'
-import sys, urllib.request, urllib.error
+# Send a request to the web interface with the session cookie of the cookie jar, without following the redirections
+# Print the HTTP status code on the first line, the Location header on the second line (empty if none), then the response body
+# Usage: http_request <GET|POST|AJAX> <url> [key=value]...
+# AJAX sends a POST request with the X-Requested-With header, as the web interface does
+http_request() {
+    python3 - "$COOKIE_JAR" "$@" <<'PYTHON'
+import os, sys, urllib.request, urllib.error, urllib.parse, http.cookiejar
+jar_file, method, url = sys.argv[1:4]
+jar = http.cookiejar.LWPCookieJar(jar_file)
+if os.path.getsize(jar_file) > 0:
+    jar.load(ignore_discard=True)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
+data = None
+headers = {}
+if method in ('POST', 'AJAX'):
+    data = urllib.parse.urlencode([tuple(arg.split('=', 1)) for arg in sys.argv[4:]]).encode()
+if method == 'AJAX':
+    headers['X-Requested-With'] = 'XMLHttpRequest'
 try:
-    response = urllib.request.urlopen(sys.argv[1], timeout=30)
+    response = opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=30)
     code = response.status
 except urllib.error.HTTPError as e:
     response = e
     code = e.code
+jar.save(ignore_discard=True)
 print(code)
+print(response.headers.get('Location', ''))
 print(response.read().decode('utf-8', 'replace'))
 PYTHON
 }
 
-# Send an ajax request to the web interface (POST with the X-Requested-With header) and print the HTTP code and the body
-# Usage: http_post_ajax <url> <key=value>...
-http_post_ajax() {
-    python3 - "$@" <<'PYTHON'
-import sys, urllib.request, urllib.error, urllib.parse
-data = urllib.parse.urlencode([arg.split('=', 1) for arg in sys.argv[2:]]).encode()
-request = urllib.request.Request(sys.argv[1], data=data, headers={'X-Requested-With': 'XMLHttpRequest'})
-try:
-    response = urllib.request.urlopen(request, timeout=30)
-    code = response.status
-except urllib.error.HTTPError as e:
-    response = e
-    code = e.code
-print(code)
-print(response.read().decode('utf-8', 'replace'))
-PYTHON
+# Print the anti-CSRF token of the forms of a page or a panel returned by http_request (the quotes of a panel are escaped, it is encoded in JSON)
+get_token() {
+    sed -n 's/.*name=\\\?"token\\\?" value=\\\?"\([0-9a-f]*\).*/\1/p' | head -n 1
+}
+
+# Log out of the web interface, with the anti-CSRF token of the logout form of the userspace panel
+logout() {
+    local response token
+    response="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=general action=get-panel name=general/userspace)" || fail "unable to query the get-panel action"
+    token="$(get_token <<< "$response")"
+    [ -n "$token" ] || { echo "$response"; fail "the logout form of the userspace panel has no anti-CSRF token"; }
+    response="$(http_request POST "$WEB_URL/logout" "token=$token")" || fail "unable to send the logout form"
+    [ "$(sed -n 2p <<< "$response")" == "/login" ] || fail "unable to log out"
 }
 
 # Number of test messages stored in the database (the database is opened read-only, so that it is never created by this test)
@@ -95,6 +118,15 @@ db_count() {
 import sqlite3, sys
 con = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
 print(con.execute("SELECT COUNT(*) FROM nftables_drop WHERE Source_ip LIKE '203.0.113.%' AND Dest_port = '22'").fetchone()[0])
+PYTHON
+}
+
+# Number of indexes of the table of the dropped packets
+db_indexes() {
+    python3 - "$DB_FILE" 2> /dev/null <<'PYTHON' || echo 0
+import sqlite3, sys
+con = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
+print(con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nftables_drop'").fetchone()[0])
 PYTHON
 }
 
@@ -137,7 +169,7 @@ done
 echo "OK: rsyslog started (as user $(stat -c %U /proc/"$(cat "$RSYSLOG_PID_FILE")"))"
 
 echo "Log dropped packets through rsyslog"
-# Messages in the format logged by nftables, the database script writes them by batches of 5
+# Messages in the format logged by nftables, the database script writes them after 5 seconds at most
 for i in 1 2 3 4 5; do
     logger -u "$TEST_SOCKET" "[nftables-drop] IPv4 inbound denied: IN=eth0 OUT= MAC=00:11:22:33:44:55:66:77:88:99:aa:bb:08:00 SRC=203.0.113.6$i DST=192.0.2.10 LEN=60 TOS=0x00 PREC=0x00 TTL=64 ID=1 DF PROTO=TCP SPT=4000$i DPT=22 WINDOW=64240 RES=0x00 SYN URGP=0"
 done
@@ -150,6 +182,14 @@ for _ in $(seq 1 30); do
 done
 [ "$COUNT" -eq 5 ] || { ls -la /var/lib/palisade 2>&1 || true; fail "expected 5 dropped packets in the database, found $COUNT"; }
 echo "OK: dropped packets stored in the database (owned by $(stat -c %U "$DB_FILE"))"
+
+for _ in $(seq 1 20); do
+    INDEXES="$(db_indexes)"
+    [ "$INDEXES" -eq 5 ] && break
+    sleep 0.5
+done
+[ "$INDEXES" -eq 5 ] || fail "expected 5 indexes in the database, found $INDEXES"
+echo "OK: indexes created in the database"
 
 LOG_COUNT="$(grep -c 'SRC=203\.0\.113\.' /var/log/nftables.log || true)"
 [ "$LOG_COUNT" -eq 5 ] || fail "expected 5 dropped packets in /var/log/nftables.log, found $LOG_COUNT"
@@ -184,24 +224,86 @@ done
 [ -S "$PHP_SOCKET" ] || fail "PHP-FPM did not create $PHP_SOCKET"
 echo "OK: PHP-FPM and nginx started"
 
+echo "Log in to the web interface"
+# A visitor that is not logged in is redirected to the login page, its ajax requests are refused
+RESPONSE="$(http_request GET "$WEB_URL/")" || fail "unable to query $WEB_URL/"
+[ "$(sed -n 1p <<< "$RESPONSE")" == "302" ] && [ "$(sed -n 2p <<< "$RESPONSE")" == "/login" ] || { head -n 20 <<< "$RESPONSE" || true; tail -n 20 /var/log/nginx/palisade-web_error.log || true; fail "a visitor that is not logged in must be redirected to the login page"; }
+RESPONSE="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=general action=locate-ips "ips[]=192.168.1.1")" || fail "unable to query the ajax controller"
+[ "$(head -n 1 <<< "$RESPONSE")" == "401" ] || { echo "$RESPONSE"; fail "the ajax requests must be refused when not logged in"; }
+echo "OK: the pages and the ajax requests require to be logged in"
+
+RESPONSE="$(http_request GET "$WEB_URL/login")" || fail "unable to query $WEB_URL/login"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || fail "expected HTTP 200 from $WEB_URL/login"
+TOKEN="$(get_token <<< "$RESPONSE")"
+[ -n "$TOKEN" ] || fail "the login form has no anti-CSRF token"
+RESPONSE="$(http_request POST "$WEB_URL/login" username=admin password=palisade)" || fail "unable to send the login form"
+grep -q 'The login form has expired' <<< "$RESPONSE" || fail "a login form without the anti-CSRF token must be refused"
+RESPONSE="$(http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin password=bad-password)" || fail "unable to send the login form"
+grep -q 'Invalid login and/or password' <<< "$RESPONSE" || fail "a bad password must be refused"
+echo "OK: the login form checks the anti-CSRF token and the password"
+
+# Default account: admin / palisade
+RESPONSE="$(http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin password=palisade)" || fail "unable to send the login form"
+[ "$(sed -n 1p <<< "$RESPONSE")" == "302" ] && [ "$(sed -n 2p <<< "$RESPONSE")" == "/" ] || { grep -A 2 'login-error' <<< "$RESPONSE" || true; fail "unable to log in with the default account"; }
+[ "$(stat -c %a "$USERS_DB")" == "660" ] || fail "$USERS_DB permissions are $(stat -c %a "$USERS_DB"), expected 660"
+echo "OK: logged in with the default account (users database permissions: 660)"
+
 echo "Query the web interface"
-RESPONSE="$(http_get "$WEB_URL/")" || fail "unable to query $WEB_URL/"
+RESPONSE="$(http_request GET "$WEB_URL/")" || fail "unable to query $WEB_URL/"
 [ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || { head -n 20 <<< "$RESPONSE" || true; tail -n 20 /var/log/nginx/palisade-web_error.log || true; fail "expected HTTP 200 from $WEB_URL/"; }
 grep -q 'Error while trying to open database' <<< "$RESPONSE" && fail "the web interface cannot open the database"
 grep -q '203\.0\.113\.6' <<< "$RESPONSE" || fail "the dropped packets are not displayed by the web interface"
 echo "OK: the web interface displays the dropped packets"
 
-RESPONSE="$(http_get "$WEB_URL/resources/styles/palisade.css")" || fail "unable to query $WEB_URL/resources/styles/palisade.css"
+RESPONSE="$(http_request GET "$WEB_URL/resources/styles/palisade.css")" || fail "unable to query $WEB_URL/resources/styles/palisade.css"
 [ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || fail "expected HTTP 200 from $WEB_URL/resources/styles/palisade.css"
 echo "OK: the static files are served"
 
 # The location of the IP addresses is requested by PHP: the IP address is checked before any request to ip-api.com (no network access needed)
 grep -qF 'ip-api.com' "$NGINX_VHOST" && fail "the nginx vhost must not use ip-api.com (nginx fails to start if it cannot be resolved)"
-RESPONSE="$(http_post_ajax "$WEB_URL/ajax/controller.php" controller=general action=locate-ip ip=192.168.1.1)" || fail "unable to query the locate-ip action"
-[ "$(head -n 1 <<< "$RESPONSE")" == "400" ] && grep -q 'Private or reserved IP address' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ip action must reject private IP addresses"; }
-RESPONSE="$(http_post_ajax "$WEB_URL/ajax/controller.php" controller=general action=locate-ip ip=not-an-ip)" || fail "unable to query the locate-ip action"
-[ "$(head -n 1 <<< "$RESPONSE")" == "400" ] && grep -q 'Invalid IP address' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ip action must reject invalid IP addresses"; }
-echo "OK: the locate-ip action checks the IP addresses"
+RESPONSE="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=general action=locate-ips "ips[]=192.168.1.1" "ips[]=not-an-ip")" || fail "unable to query the locate-ips action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || { echo "$RESPONSE"; fail "expected HTTP 200 from the locate-ips action"; }
+grep -qF '"192.168.1.1":{"status":"fail","message":"Private or reserved IP address"}' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ips action must reject private IP addresses"; }
+grep -qF '"not-an-ip":{"status":"fail","message":"Invalid IP address"}' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the locate-ips action must reject invalid IP addresses"; }
+echo "OK: the locate-ips action checks the IP addresses"
+
+echo "Change the password from the userspace panel"
+RESPONSE="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=general action=get-panel name=general/userspace)" || fail "unable to query the get-panel action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] && grep -q 'user-change-password' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "unable to load the userspace panel"; }
+RESPONSE="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=user action=change-password currentPassword=bad-password "newPassword=$WEB_PASSWORD" "newPasswordConfirm=$WEB_PASSWORD")" || fail "unable to query the change-password action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "400" ] && grep -q 'Current password is invalid' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "the current password must be checked"; }
+RESPONSE="$(http_request AJAX "$WEB_URL/ajax/controller.php" controller=user action=change-password currentPassword=palisade "newPassword=$WEB_PASSWORD" "newPasswordConfirm=$WEB_PASSWORD")" || fail "unable to query the change-password action"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] && grep -q 'New password saved' <<< "$RESPONSE" || { echo "$RESPONSE"; fail "unable to change the password"; }
+RESPONSE="$(http_request GET "$WEB_URL/")" || fail "unable to query $WEB_URL/"
+[ "$(head -n 1 <<< "$RESPONSE")" == "200" ] || fail "the session must be kept after the password change"
+echo "OK: the password has been changed, the session is kept"
+
+echo "Log out of the web interface"
+logout
+RESPONSE="$(http_request GET "$WEB_URL/")" || fail "unable to query $WEB_URL/"
+[ "$(sed -n 2p <<< "$RESPONSE")" == "/login" ] || fail "the session must be destroyed after the logout"
+echo "OK: the logout destroys the session"
+
+echo "Log in with the new password"
+RESPONSE="$(http_request GET "$WEB_URL/login")" || fail "unable to query $WEB_URL/login"
+TOKEN="$(get_token <<< "$RESPONSE")"
+RESPONSE="$(http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin password=palisade)" || fail "unable to send the login form"
+grep -q 'Invalid login and/or password' <<< "$RESPONSE" || fail "the previous password must be refused"
+RESPONSE="$(http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin "password=$WEB_PASSWORD")" || fail "unable to send the login form"
+[ "$(sed -n 1p <<< "$RESPONSE")" == "302" ] && [ "$(sed -n 2p <<< "$RESPONSE")" == "/" ] || { grep -A 2 'login-error' <<< "$RESPONSE" || true; fail "unable to log in with the new password"; }
+logout
+echo "OK: only the new password is accepted"
+
+# Run last: the account is then blocked for this IP address during 15 minutes
+echo "Check the brute force protection"
+RESPONSE="$(http_request GET "$WEB_URL/login")" || fail "unable to query $WEB_URL/login"
+TOKEN="$(get_token <<< "$RESPONSE")"
+for i in $(seq 1 10); do
+    http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin "password=bad-password-$i" > /dev/null || fail "unable to send the login form"
+done
+RESPONSE="$(http_request POST "$WEB_URL/login" "token=$TOKEN" username=admin "password=$WEB_PASSWORD")" || fail "unable to send the login form"
+grep -q 'Too many failed login attempts' <<< "$RESPONSE" || fail "the login must be refused after 10 failed attempts, even with the right password"
+echo "OK: the login is refused after too many failed attempts"
 
 echo
 echo "All tests passed"

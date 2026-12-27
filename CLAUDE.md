@@ -14,3 +14,6 @@
 - For edits, show only the changed section, not full file.
 - Default to brief answers. Expand only if asked.
 - Reuse information already gathered unless files changed.
+
+## Commits
+- Never commit or push anything

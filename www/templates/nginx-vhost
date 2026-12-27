@@ -4,7 +4,8 @@
 # This file is deployed only if it does not exist: it can be customized (port, server name, SSL...), it is not overwritten on upgrade
 # To disable the vhost, remove the link in /etc/nginx/sites-enabled/ (Debian) or rename this file to palisade-web.conf.disabled (RHEL)
 #
-# The web interface has no authentication: only allow trusted IP addresses to reach this port in the palisade rules
+# Only allow trusted IP addresses to reach this port in the palisade rules: as long as the default password of the web interface
+# is not changed, anyone reaching it can log in
 
 upstream palisade-web-php-handler {
     # PHP-FPM pool of the web interface (palisade-web.conf in the PHP-FPM pools directory)
