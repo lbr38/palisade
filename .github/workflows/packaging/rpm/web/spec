@@ -47,7 +47,9 @@ mkdir -p /var/lib/palisade
 touch /var/lib/palisade/palisade.db
 chown -R root:nginx /var/lib/palisade
 chmod 2775 /var/lib/palisade
-find /var/lib/palisade -type f -exec chmod 664 {} \;
+find /var/lib/palisade -type f ! -name 'users.db*' -exec chmod 664 {} \;
+# The users database of the web interface contains the password hashes: it must not be readable by the other users of the system
+find /var/lib/palisade -type f -name 'users.db*' -exec chmod 660 {} \;
 
 # With SELinux, rsyslog can only write in the directory if it has the type given by SELinux when rsyslog creates it (syslogd_var_lib_t)
 if command -v selinuxenabled > /dev/null 2>&1 && selinuxenabled; then

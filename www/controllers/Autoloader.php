@@ -36,6 +36,20 @@ class Autoloader
         }
 
         /**
+         *  Users of the web interface (password hashes and failed login attempts)
+         */
+        if (!defined('USERS_DB')) {
+            define('USERS_DB', DATA_DIR . '/users.db');
+        }
+
+        /**
+         *  Duration of inactivity (in seconds) after which the user is logged out
+         */
+        if (!defined('SESSION_TIMEOUT')) {
+            define('SESSION_TIMEOUT', 3600);
+        }
+
+        /**
          *  Version of the web interface (palisade-web package), also used to refresh the browser cache of the CSS/JS files
          */
         if (!defined('VERSION')) {

@@ -20,43 +20,60 @@ class IpLocation extends Model
     }
 
     /**
-     *  Return the cached location of an IP address (JSON), if it has been cached after the specified timestamp
+     *  Return the cached locations (JSON) of the specified IP addresses, indexed by IP address, if they have been cached after the specified timestamp
      */
-    public function get(string $ip, int $minTimestamp) : string|null
+    public function get(array $ips, int $minTimestamp) : array
     {
+        $data = [];
+
+        if (empty($ips)) {
+            return $data;
+        }
+
         try {
-            $stmt = $this->db->prepare('SELECT Data FROM ip_location WHERE Ip = :ip AND Timestamp >= :minTimestamp');
-            $stmt->bindValue(':ip', $ip);
-            $stmt->bindValue(':minTimestamp', $minTimestamp, SQLITE3_INTEGER);
+            $stmt = $this->db->prepare('SELECT Ip, Data FROM ip_location WHERE Timestamp >= ? AND Ip IN (' . implode(', ', array_fill(0, count($ips), '?')) . ')');
+            $stmt->bindValue(1, $minTimestamp, SQLITE3_INTEGER);
+
+            foreach (array_values($ips) as $i => $ip) {
+                $stmt->bindValue($i + 2, $ip, SQLITE3_TEXT);
+            }
+
             $result = $stmt->execute();
         } catch (Exception $e) {
             $this->error($e->getMessage());
         }
 
-        $row = $result->fetchArray(SQLITE3_ASSOC);
-
-        if ($row === false) {
-            return null;
+        while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
+            $data[$row['Ip']] = $row['Data'];
         }
 
-        return $row['Data'];
+        return $data;
     }
 
     /**
-     *  Cache the location of an IP address (JSON) and remove the expired locations
+     *  Cache the specified locations (JSON, indexed by IP address) and remove the expired locations
+     *  This is done in a single transaction, as each transaction must be synced to the disk
      */
-    public function set(string $ip, string $data, int $minTimestamp) : void
+    public function set(array $locations, int $minTimestamp) : void
     {
         try {
+            $this->db->exec('BEGIN IMMEDIATE');
+
             $stmt = $this->db->prepare('INSERT OR REPLACE INTO ip_location (Ip, Data, Timestamp) VALUES (:ip, :data, :timestamp)');
-            $stmt->bindValue(':ip', $ip);
-            $stmt->bindValue(':data', $data);
-            $stmt->bindValue(':timestamp', time(), SQLITE3_INTEGER);
-            $stmt->execute();
+
+            foreach ($locations as $ip => $data) {
+                $stmt->bindValue(':ip', $ip, SQLITE3_TEXT);
+                $stmt->bindValue(':data', $data, SQLITE3_TEXT);
+                $stmt->bindValue(':timestamp', time(), SQLITE3_INTEGER);
+                $stmt->execute();
+                $stmt->reset();
+            }
 
             $stmt = $this->db->prepare('DELETE FROM ip_location WHERE Timestamp < :minTimestamp');
             $stmt->bindValue(':minTimestamp', $minTimestamp, SQLITE3_INTEGER);
             $stmt->execute();
+
+            $this->db->exec('COMMIT');
         } catch (Exception $e) {
             $this->error($e->getMessage());
         }

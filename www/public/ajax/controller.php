@@ -5,6 +5,7 @@ define('ROOT', dirname(__DIR__, 2));
 
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
 const HTTP_METHOD_NOT_ALLOWED = 405;
 
 function response($responseCode, $message)
@@ -25,6 +26,23 @@ function response($responseCode, $message)
 if (isset($_SERVER['HTTP_X_REQUESTED_WITH']) and strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == "xmlhttprequest" and !empty($_POST['controller'])) {
     require_once(ROOT . "/controllers/Autoloader.php");
     new \Controllers\Autoloader();
+
+    /**
+     *  Ajax requests are only allowed to a logged in user (the web interface redirects to the login page on this error)
+     */
+    if (!\Controllers\Session::load()) {
+        // Redirect the user to the page which sent the request after the login
+        if (!empty($_POST['sourceUrl']) and is_string($_POST['sourceUrl'])) {
+            $sourcePath = parse_url($_POST['sourceUrl'], PHP_URL_PATH);
+            $sourceQuery = parse_url($_POST['sourceUrl'], PHP_URL_QUERY);
+
+            if (is_string($sourcePath)) {
+                \Controllers\User\Login::setOrigin($sourcePath . (is_string($sourceQuery) ? '?' . $sourceQuery : ''));
+            }
+        }
+
+        response(HTTP_UNAUTHORIZED, 'Session expired, please log in again');
+    }
 
     /**
      *  Get target controller

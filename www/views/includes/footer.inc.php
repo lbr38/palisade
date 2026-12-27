@@ -24,6 +24,7 @@
 <script src="/resources/js/functions.js?<?= VERSION ?>"></script>
 <script src="/resources/js/general.js?<?= VERSION ?>"></script>
 <script src="/resources/js/events/tooltip.js?<?= VERSION ?>"></script>
+<script src="/resources/js/events/user.js?<?= VERSION ?>"></script>
 
 <!-- Import some classes -->
 <script src="/resources/js/classes/Layout.js?<?= VERSION ?>"></script>
@@ -35,6 +36,7 @@
 <script src="/resources/js/classes/Tooltip.js?<?= VERSION ?>"></script>
 <script src="/resources/js/classes/DateRangePicker.js?<?= VERSION ?>"></script>
 <script src="/resources/js/classes/EChart.js?<?= VERSION ?>"></script>
+<script src="/resources/js/classes/Panel.js?<?= VERSION ?>"></script>
 
 <script>
     const mylayout = new Layout();
@@ -45,6 +47,7 @@
     const myalert = new Alert();
     const mytooltip = new Tooltip();
     const mydaterangepicker = new DateRangePicker();
+    const mypanel = new Panel();
 </script>
 
 <?php

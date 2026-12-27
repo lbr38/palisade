@@ -28,7 +28,9 @@ mkdir -p /var/lib/palisade
 touch /var/lib/palisade/palisade.db
 chown -R "$DB_OWNER:$DB_GROUP" /var/lib/palisade
 chmod 2775 /var/lib/palisade
-find /var/lib/palisade -type f -exec chmod 664 {} \;
+find /var/lib/palisade -type f ! -name 'users.db*' -exec chmod 664 {} \;
+# The users database of the web interface contains the password hashes: it must not be readable by the other users of the system
+find /var/lib/palisade -type f -name 'users.db*' -exec chmod 660 {} \;
 
 # Deploy the PHP-FPM pool of the web interface (overwritten on each upgrade)
 if [ -d "/etc/php/$PHP_VERSION/fpm/pool.d" ]; then

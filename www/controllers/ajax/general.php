@@ -1,8 +1,10 @@
 <?php
 use Controllers\Layout\Container\Render as ContainerRender;
 use Controllers\Layout\Table\Render as TableRender;
+use Controllers\Layout\Panel\Render as PanelRender;
 use Controllers\Exception\InvalidContainerException;
 use Controllers\Exception\InvalidTableException;
+use Controllers\Exception\InvalidPanelException;
 use Controllers\IpLocation;
 
 /**
@@ -38,17 +40,33 @@ if ($action == 'get-table' && !empty($_POST['table']) && isset($_POST['offset'])
 }
 
 /**
- *  Return the location of an IP address
+ *  Return specified panel content
  */
-if ($action == 'locate-ip' && !empty($_POST['ip']) && is_string($_POST['ip'])) {
+if ($action == 'get-panel' && !empty($_POST['name']) && is_string($_POST['name'])) {
+    try {
+        ob_start();
+        PanelRender::render($_POST['name']);
+        $content = ob_get_clean();
+    } catch (InvalidPanelException $e) {
+        ob_end_clean();
+        response(HTTP_BAD_REQUEST, $e->getMessage());
+    }
+
+    response(HTTP_OK, $content);
+}
+
+/**
+ *  Return the locations of several IP addresses, indexed by IP address
+ */
+if ($action == 'locate-ips' && !empty($_POST['ips']) && is_array($_POST['ips'])) {
     try {
         $ipLocation = new IpLocation();
-        $location = $ipLocation->locate($_POST['ip']);
+        $locations = $ipLocation->locate($_POST['ips']);
     } catch (Exception $e) {
         response(HTTP_BAD_REQUEST, $e->getMessage());
     }
 
-    response(HTTP_OK, $location);
+    response(HTTP_OK, $locations);
 }
 
 response(HTTP_BAD_REQUEST, 'Invalid action');
